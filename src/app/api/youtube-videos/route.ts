@@ -1,8 +1,7 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
-const CHANNEL_ID = "UCZHbLWGrq43F0-5Ef37CpWQ";
-const CHANNEL_URL = "https://www.youtube.com/@MuhammadNuzulDzikri/videos";
-const FEED_URL = `https://www.youtube.com/feeds/videos.xml?channel_id=${CHANNEL_ID}`;
+const DEFAULT_CHANNEL_ID = "UCZHbLWGrq43F0-5Ef37CpWQ";
+const DEFAULT_CHANNEL_URL = "https://www.youtube.com/@MuhammadNuzulDzikri/videos";
 const FEED_TIMEOUT_MS = 6000;
 
 export const revalidate = 1800;
@@ -33,7 +32,15 @@ function decodeXmlEntities(text: string): string {
     });
 }
 
-function parseYouTubeAtomFeed(xml: string): YouTubeVideoItem[] {
+function parseYouTubeAtomFeed(xml: string): {
+  channelTitle: string;
+  videos: YouTubeVideoItem[];
+} {
+  const feedTitleMatch = xml.match(/<feed[\s\S]*?<title>([\s\S]*?)<\/title>/);
+  const channelTitle = feedTitleMatch
+    ? decodeXmlEntities(feedTitleMatch[1].trim())
+    : "Kajian Pilihan";
+
   const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
   const videos: YouTubeVideoItem[] = [];
 
@@ -45,7 +52,7 @@ function parseYouTubeAtomFeed(xml: string): YouTubeVideoItem[] {
 
     if (!idMatch) continue;
     const id = idMatch[1];
-    const title = titleMatch ? decodeXmlEntities(titleMatch[1].trim()) : "Kajian Ustadz Muhammad Nuzul Dzikri";
+    const title = titleMatch ? decodeXmlEntities(titleMatch[1].trim()) : channelTitle;
     const publishedAt = publishedMatch ? publishedMatch[1].trim() : "";
 
     const rawHref = linkMatch ? decodeXmlEntities(linkMatch[1].trim()) : "";
@@ -65,41 +72,106 @@ function parseYouTubeAtomFeed(xml: string): YouTubeVideoItem[] {
     });
   }
 
-  return videos.slice(0, 15);
+  return { channelTitle, videos: videos.slice(0, 15) };
 }
 
-export async function GET() {
+async function resolveChannelIdFromHandle(
+  handleInput: string,
+  signal: AbortSignal
+): Promise<{ channelId: string; channelUrl: string } | null> {
+  const cleanHandle = handleInput.trim().replace(/^@/, "");
+  if (!/^[a-zA-Z0-9._-]{3,50}$/.test(cleanHandle)) {
+    return null;
+  }
+
+  const pageUrl = `https://www.youtube.com/@${cleanHandle}`;
+  const res = await fetch(pageUrl, {
+    signal,
+    headers: {
+      "User-Agent": "Mozilla/5.0 (compatible; QKNotes/1.0)",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+    next: { revalidate },
+  });
+
+  if (!res.ok) return null;
+  const html = await res.text();
+  const idMatch =
+    html.match(/<meta\s+itemprop=["']identifier["']\s+content=["'](UC[a-zA-Z0-9_-]{22})["']/i) ||
+    html.match(/"externalId"\s*:\s*"(UC[a-zA-Z0-9_-]{22})"/) ||
+    html.match(/"channelId"\s*:\s*"(UC[a-zA-Z0-9_-]{22})"/);
+
+  if (!idMatch) return null;
+  return {
+    channelId: idMatch[1],
+    channelUrl: `${pageUrl}/videos`,
+  };
+}
+
+export async function GET(request: NextRequest) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FEED_TIMEOUT_MS);
 
   try {
-    const res = await fetch(FEED_URL, {
+    const { searchParams } = new URL(request.url);
+    const paramChannelId = searchParams.get("channelId")?.trim() || "";
+    const paramHandle = searchParams.get("handle")?.trim() || "";
+
+    let channelId = DEFAULT_CHANNEL_ID;
+    let channelUrl = DEFAULT_CHANNEL_URL;
+
+    if (paramChannelId) {
+      if (!/^UC[a-zA-Z0-9_-]{22}$/.test(paramChannelId)) {
+        return NextResponse.json(
+          { error: "Format Channel ID YouTube tidak valid.", videos: [], unavailable: true },
+          { status: 400 }
+        );
+      }
+      channelId = paramChannelId;
+      channelUrl = `https://www.youtube.com/channel/${channelId}/videos`;
+    } else if (paramHandle) {
+      const resolved = await resolveChannelIdFromHandle(paramHandle, controller.signal);
+      if (!resolved) {
+        return NextResponse.json(
+          { error: "Channel YouTube tidak ditemukan.", videos: [], unavailable: true },
+          { status: 404 }
+        );
+      }
+      channelId = resolved.channelId;
+      channelUrl = resolved.channelUrl;
+    }
+
+    const feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`;
+    const res = await fetch(feedUrl, {
       signal: controller.signal,
       next: { revalidate },
     });
 
     if (!res.ok) {
       return NextResponse.json({
-        channelTitle: "Muhammad Nuzul Dzikri",
-        channelUrl: CHANNEL_URL,
+        channelId,
+        channelTitle: "YouTube Channel",
+        channelUrl,
         videos: [],
         unavailable: true,
       });
     }
 
     const xml = await res.text();
-    const videos = parseYouTubeAtomFeed(xml);
+    const { channelTitle, videos } = parseYouTubeAtomFeed(xml);
 
     return NextResponse.json({
-      channelTitle: "Muhammad Nuzul Dzikri",
-      channelUrl: CHANNEL_URL,
+      channelId,
+      channelTitle,
+      channelUrl,
       videos,
       unavailable: videos.length === 0,
     });
   } catch {
     return NextResponse.json({
+      channelId: DEFAULT_CHANNEL_ID,
       channelTitle: "Muhammad Nuzul Dzikri",
-      channelUrl: CHANNEL_URL,
+      channelUrl: DEFAULT_CHANNEL_URL,
       videos: [],
       unavailable: true,
     });

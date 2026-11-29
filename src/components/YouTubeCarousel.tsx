@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Play, ExternalLink, FilePlus2, X, Youtube } from "lucide-react";
+import { Play, ExternalLink, FilePlus2, X, Youtube, Plus, Trash2 } from "lucide-react";
 import { AppTheme } from "@/lib/types";
 import { THEME_STYLES } from "@/lib/theme";
 import type { YouTubeVideoItem } from "@/app/api/youtube-videos/route";
@@ -11,6 +11,14 @@ export interface VideoNotePrefill {
   speaker: string;
   category: string;
   content: string;
+  videoId?: string;
+  videoUrl?: string;
+}
+
+export interface SavedYouTubeChannel {
+  id: string;
+  name: string;
+  url: string;
 }
 
 interface YouTubeCarouselProps {
@@ -18,8 +26,12 @@ interface YouTubeCarouselProps {
   onCreateNoteFromVideo?: (prefill: VideoNotePrefill) => void;
 }
 
-const CHANNEL_URL = "https://www.youtube.com/@MuhammadNuzulDzikri/videos";
-const SPEAKER_NAME = "Ustadz Muhammad Nuzul Dzikri";
+const CHANNELS_STORAGE_KEY = "qk_youtube_channels_v1";
+const DEFAULT_CHANNEL: SavedYouTubeChannel = {
+  id: "UCZHbLWGrq43F0-5Ef37CpWQ",
+  name: "Ustadz Muhammad Nuzul Dzikri",
+  url: "https://www.youtube.com/@MuhammadNuzulDzikri/videos",
+};
 
 function formatPublishedDate(iso: string): string {
   if (!iso) return "";
@@ -32,12 +44,44 @@ function formatPublishedDate(iso: string): string {
   });
 }
 
-function buildVideoNotePrefill(video: YouTubeVideoItem): VideoNotePrefill {
+function parseChannelInput(raw: string): { type: "id" | "handle"; value: string } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Direct Channel ID (UC...)
+  if (/^UC[a-zA-Z0-9_-]{22}$/.test(trimmed)) {
+    return { type: "id", value: trimmed };
+  }
+
+  // URL containing /channel/UC...
+  const channelUrlMatch = trimmed.match(/youtube\.com\/channel\/(UC[a-zA-Z0-9_-]{22})/i);
+  if (channelUrlMatch) {
+    return { type: "id", value: channelUrlMatch[1] };
+  }
+
+  // URL containing /@handle
+  const handleUrlMatch = trimmed.match(/youtube\.com\/@([a-zA-Z0-9._-]{3,50})/i);
+  if (handleUrlMatch) {
+    return { type: "handle", value: handleUrlMatch[1] };
+  }
+
+  // Plain @handle or handle
+  const cleanHandle = trimmed.replace(/^@/, "");
+  if (/^[a-zA-Z0-9._-]{3,50}$/.test(cleanHandle)) {
+    return { type: "handle", value: cleanHandle };
+  }
+
+  return null;
+}
+
+function buildVideoNotePrefill(video: YouTubeVideoItem, speakerName: string): VideoNotePrefill {
   return {
     title: video.title,
-    speaker: SPEAKER_NAME,
+    speaker: speakerName,
     category: "Lectures",
-    content: `Sumber Video: [${video.title}](${video.url})\n\n## Intisari Kajian\n- \n`,
+    content: `Sumber Video: [${video.title}](${video.url})\n\n## Intisari Kajian\n- `,
+    videoId: video.id,
+    videoUrl: video.url,
   };
 }
 
@@ -45,18 +89,69 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
   theme = "light",
   onCreateNoteFromVideo,
 }) => {
+  const [channels, setChannels] = useState<SavedYouTubeChannel[]>([DEFAULT_CHANNEL]);
+  const [activeChannelId, setActiveChannelId] = useState<string>(DEFAULT_CHANNEL.id);
   const [videos, setVideos] = useState<YouTubeVideoItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
   const [activeVideo, setActiveVideo] = useState<YouTubeVideoItem | null>(null);
 
+  // Add custom channel state
+  const [showAddChannel, setShowAddChannel] = useState(false);
+  const [channelInput, setChannelInput] = useState("");
+  const [addingChannel, setAddingChannel] = useState(false);
+  const [channelError, setChannelError] = useState("");
+
   const styles = THEME_STYLES[theme];
 
+  // Load saved custom channels from localStorage
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const raw = localStorage.getItem(CHANNELS_STORAGE_KEY);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const valid = parsed.filter(
+            (c: any) =>
+              c &&
+              typeof c.id === "string" &&
+              /^UC[a-zA-Z0-9_-]{22}$/.test(c.id) &&
+              typeof c.name === "string" &&
+              typeof c.url === "string"
+          );
+          if (valid.length > 0) {
+            setChannels(valid);
+            setActiveChannelId(valid[0].id);
+          }
+        }
+      } catch {
+        // ignore invalid storage
+      }
+    }
+  }, []);
+
+  const persistChannels = (next: SavedYouTubeChannel[]) => {
+    setChannels(next);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(CHANNELS_STORAGE_KEY, JSON.stringify(next));
+    }
+  };
+
+  const activeChannel =
+    channels.find((c) => c.id === activeChannelId) || channels[0] || DEFAULT_CHANNEL;
+
+  // Fetch videos whenever activeChannelId changes
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setUnavailable(false);
+
     async function loadVideos() {
       try {
-        const res = await fetch("/api/youtube-videos");
+        const res = await fetch(
+          `/api/youtube-videos?channelId=${encodeURIComponent(activeChannel.id)}`
+        );
         if (!res.ok) throw new Error("Failed to load videos");
         const json = await res.json();
         if (!cancelled) {
@@ -66,6 +161,7 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
         }
       } catch {
         if (!cancelled) {
+          setVideos([]);
           setUnavailable(true);
         }
       } finally {
@@ -74,11 +170,60 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
         }
       }
     }
+
     loadVideos();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [activeChannel.id]);
+
+  const handleAddChannel = async () => {
+    setChannelError("");
+    const parsed = parseChannelInput(channelInput);
+    if (!parsed) {
+      setChannelError("Masukkan @handle, link youtube.com/@..., atau Channel ID (UC...).");
+      return;
+    }
+
+    setAddingChannel(true);
+    try {
+      const query =
+        parsed.type === "id"
+          ? `channelId=${encodeURIComponent(parsed.value)}`
+          : `handle=${encodeURIComponent(parsed.value)}`;
+      const res = await fetch(`/api/youtube-videos?${query}`);
+      const json = await res.json();
+      if (!res.ok || !json?.channelId || json?.unavailable) {
+        throw new Error(json?.error || "Channel YouTube tidak ditemukan atau belum ada video.");
+      }
+
+      const newChannel: SavedYouTubeChannel = {
+        id: json.channelId,
+        name: json.channelTitle || parsed.value,
+        url: json.channelUrl || `https://www.youtube.com/channel/${json.channelId}/videos`,
+      };
+
+      const exists = channels.some((c) => c.id === newChannel.id);
+      const updated = exists ? channels : [...channels, newChannel];
+      persistChannels(updated);
+      setActiveChannelId(newChannel.id);
+      setChannelInput("");
+      setShowAddChannel(false);
+    } catch (err: any) {
+      setChannelError(err?.message || "Gagal menambahkan channel YouTube.");
+    } finally {
+      setAddingChannel(false);
+    }
+  };
+
+  const handleRemoveChannel = (channelId: string) => {
+    if (channels.length <= 1) return;
+    const filtered = channels.filter((c) => c.id !== channelId);
+    persistChannels(filtered);
+    if (activeChannelId === channelId) {
+      setActiveChannelId(filtered[0].id);
+    }
+  };
 
   const sectionTitleClasses = {
     light: "text-slate-900",
@@ -97,29 +242,25 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
   const handleCatatVideo = (video: YouTubeVideoItem) => {
     if (!onCreateNoteFromVideo) return;
     setActiveVideo(null);
-    onCreateNoteFromVideo(buildVideoNotePrefill(video));
+    onCreateNoteFromVideo(buildVideoNotePrefill(video, activeChannel.name));
   };
-
-  if (!loading && unavailable) {
-    return null;
-  }
 
   return (
     <section className="mt-5">
       {/* Header Row */}
-      <div className="px-5 flex items-center justify-between mb-3">
+      <div className="px-5 flex items-center justify-between mb-2">
         <div className="min-w-0 pr-2">
           <h2 className={`text-base font-bold flex items-center gap-1.5 ${sectionTitleClasses}`}>
             <Youtube className="w-4 h-4 text-rose-500 shrink-0" />
             <span>Kajian Terbaru</span>
           </h2>
           <p className="text-[11px] opacity-65 truncate">
-            {SPEAKER_NAME}
+            {activeChannel.name}
           </p>
         </div>
 
         <a
-          href={CHANNEL_URL}
+          href={activeChannel.url}
           target="_blank"
           rel="noopener noreferrer"
           className={`text-xs font-semibold flex items-center gap-1 shrink-0 transition ${styles.accentTextHover}`}
@@ -128,6 +269,92 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
           <ExternalLink className="w-3 h-3" />
         </a>
       </div>
+
+      {/* Channel Switcher Pills + Add Channel */}
+      <div className="px-5 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2.5">
+        {channels.map((ch) => {
+          const isActive = ch.id === activeChannel.id;
+          return (
+            <div key={ch.id} className="inline-flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveChannelId(ch.id)}
+                className={`px-2.5 py-1 text-[11px] font-semibold transition active:scale-95 flex items-center gap-1 ${
+                  channels.length > 1 && ch.id !== DEFAULT_CHANNEL.id
+                    ? "rounded-l-full"
+                    : "rounded-full"
+                } ${isActive ? styles.primaryBtn : `${styles.surfaceMuted} border`}`}
+              >
+                <span className="max-w-[140px] truncate">{ch.name}</span>
+              </button>
+              {channels.length > 1 && ch.id !== DEFAULT_CHANNEL.id && (
+                <button
+                  type="button"
+                  onClick={() => handleRemoveChannel(ch.id)}
+                  className={`px-1.5 py-1 rounded-r-full text-[11px] border-l border-black/10 transition ${
+                    isActive ? styles.primaryBtn : `${styles.surfaceMuted} border border-l-0`
+                  }`}
+                  title={`Hapus ${ch.name}`}
+                >
+                  <Trash2 className="w-2.5 h-2.5" />
+                </button>
+              )}
+            </div>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={() => {
+            setShowAddChannel((prev) => !prev);
+            setChannelError("");
+          }}
+          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border border-dashed shrink-0 flex items-center gap-1 transition active:scale-95 ${styles.dashedBtn}`}
+        >
+          <Plus className="w-3 h-3" />
+          <span>Channel</span>
+        </button>
+      </div>
+
+      {/* Inline Add Custom Channel Bar */}
+      {showAddChannel && (
+        <div className="px-5 mb-3">
+          <div className={`p-3 rounded-2xl border space-y-2 animate-in fade-in ${styles.modalBg}`}>
+            <p className="text-[11px] font-semibold opacity-80">
+              Tambah Channel Kajian YouTube (@handle, URL channel, atau ID `UC...`):
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={channelInput}
+                onChange={(e) => {
+                  setChannelInput(e.target.value);
+                  if (channelError) setChannelError("");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddChannel();
+                  }
+                }}
+                placeholder="Contoh: @RumayshoTV atau youtube.com/@..."
+                className={`flex-1 px-3 py-1.5 rounded-xl border text-xs focus:outline-none focus:ring-2 ${styles.inputBg} ${styles.ringFocus}`}
+              />
+              <button
+                type="button"
+                onClick={handleAddChannel}
+                disabled={addingChannel}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition disabled:opacity-50 ${styles.primaryBtn}`}
+              >
+                {addingChannel ? "..." : "Tambah"}
+              </button>
+            </div>
+            {channelError && (
+              <p className="text-[11px] text-rose-600 font-medium">{channelError}</p>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Horizontal Carousel */}
       {loading ? (
@@ -142,6 +369,12 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
               <div className="h-3 bg-black/10 rounded w-1/2" />
             </div>
           ))}
+        </div>
+      ) : unavailable ? (
+        <div className="px-5">
+          <div className={`p-4 rounded-2xl border border-dashed text-center text-xs opacity-75 ${cardBaseClasses}`}>
+            Video channel ini sedang tidak bisa dimuat. Cek koneksi atau pilih channel lain.
+          </div>
         </div>
       ) : (
         <div className="px-5 flex gap-3 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1">

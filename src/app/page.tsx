@@ -62,6 +62,8 @@ export default function HomePage() {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [shareNote, setShareNote] = useState<NoteItem | null>(null);
+  const [undoTrashNote, setUndoTrashNote] = useState<NoteItem | null>(null);
+  const undoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Daily Wisdom (Nasihat Al-Qur'an & Hadits harian)
   const [dailyWisdom, setDailyWisdom] = useState<DailyWisdom | null>(null);
@@ -179,18 +181,19 @@ export default function HomePage() {
           storageService.getCategories(),
         ]);
 
-        // Rekonsiliasi streak, last_note_date, dan notes_count dari catatan aktual
+        // Rekonsiliasi streak, last_note_date, dan notes_count dari catatan aktif
         if (loadedNotes && loadedNotes.length > 0) {
-          const { streak: calculatedStreak, lastDate } = calculateStreakFromNotes(loadedNotes);
+          const activeList = loadedNotes.filter((n) => n.status !== "Trashed");
+          const { streak: calculatedStreak, lastDate } = calculateStreakFromNotes(activeList);
           const needsSync =
             calculatedStreak !== loadedUser.streak_days ||
             (lastDate && lastDate !== loadedUser.last_note_date) ||
-            loadedNotes.length !== loadedUser.notes_count;
+            activeList.length !== loadedUser.notes_count;
 
           if (needsSync) {
             loadedUser.streak_days = calculatedStreak;
             if (lastDate) loadedUser.last_note_date = lastDate;
-            loadedUser.notes_count = loadedNotes.length;
+            loadedUser.notes_count = activeList.length;
             await storageService.saveUser(loadedUser);
           }
         }
@@ -288,6 +291,14 @@ export default function HomePage() {
     await handleSaveNote(updatedNote);
   };
 
+  const handleToggleArchive = async (note: NoteItem) => {
+    const updatedNote: NoteItem = {
+      ...note,
+      status: note.status === "Archived" ? "Online" : "Archived",
+    };
+    await handleSaveNote(updatedNote);
+  };
+
   const handleImportNotes = async (importedNotes: NoteItem[]) => {
     try {
       for (const item of importedNotes) {
@@ -296,12 +307,13 @@ export default function HomePage() {
       const refreshedNotes = await storageService.getNotes();
       setNotes(refreshedNotes);
 
-      const { streak: calculatedStreak, lastDate } = calculateStreakFromNotes(refreshedNotes);
+      const activeList = refreshedNotes.filter((n) => n.status !== "Trashed");
+      const { streak: calculatedStreak, lastDate } = calculateStreakFromNotes(activeList);
       const updatedUser = {
         ...user,
         streak_days: calculatedStreak > 0 ? calculatedStreak : user.streak_days,
         last_note_date: lastDate || user.last_note_date,
-        notes_count: refreshedNotes.length,
+        notes_count: activeList.length,
       };
       setUser(updatedUser);
       await storageService.saveUser(updatedUser);
@@ -327,8 +339,9 @@ export default function HomePage() {
     const updatedNotes = await storageService.getNotes();
     setNotes(updatedNotes);
 
-    // Hitung streak dari riwayat catatan aktual (bebas dari distorsi timezone UTC server)
-    const { streak: calculatedStreak, lastDate } = calculateStreakFromNotes(updatedNotes);
+    const activeList = updatedNotes.filter((n) => n.status !== "Trashed");
+    // Hitung streak dari riwayat catatan aktif (bebas dari distorsi timezone UTC server)
+    const { streak: calculatedStreak, lastDate } = calculateStreakFromNotes(activeList);
 
     let updatedUser = { ...user };
     if (calculatedStreak > 0 || isNewNote) {
@@ -344,27 +357,92 @@ export default function HomePage() {
         updatedUser.last_note_date = newDate;
       }
     }
-    updatedUser.notes_count = updatedNotes.length;
+    updatedUser.notes_count = activeList.length;
 
     setUser(updatedUser);
     await storageService.saveUser(updatedUser);
   };
 
-  const handleDeleteNote = async (id: string) => {
-    await storageService.deleteNote(id);
-    const updatedNotes = await storageService.getNotes();
-    setNotes(updatedNotes);
-    setActiveNote(null);
-
-    const { streak: calculatedStreak, lastDate } = calculateStreakFromNotes(updatedNotes);
+  const syncUserStatsAfterNoteChange = async (allNotes: NoteItem[]) => {
+    const activeList = allNotes.filter((n) => n.status !== "Trashed");
+    const { streak: calculatedStreak, lastDate } = calculateStreakFromNotes(activeList);
     const updatedUser = {
       ...user,
       streak_days: calculatedStreak,
       last_note_date: lastDate || user.last_note_date,
-      notes_count: updatedNotes.length,
+      notes_count: activeList.length,
     };
     setUser(updatedUser);
     await storageService.saveUser(updatedUser);
+  };
+
+  const handleDeleteNote = async (id: string) => {
+    const target = notes.find((n) => n.id === id);
+
+    // Jika sudah di Tong Sampah, hapus permanen
+    if (!target || target.status === "Trashed") {
+      await storageService.deleteNote(id);
+      const updatedNotes = await storageService.getNotes();
+      setNotes(updatedNotes);
+      setActiveNote(null);
+      await syncUserStatsAfterNoteChange(updatedNotes);
+      return;
+    }
+
+    // Soft delete -> pindahkan ke Tong Sampah & tampilkan banner Undo
+    const trashedNote: NoteItem = { ...target, status: "Trashed" };
+    await storageService.saveNote(trashedNote);
+    const updatedNotes = await storageService.getNotes();
+    setNotes(updatedNotes);
+    setActiveNote(null);
+    await syncUserStatsAfterNoteChange(updatedNotes);
+
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setUndoTrashNote(target);
+    undoTimerRef.current = setTimeout(() => {
+      setUndoTrashNote(null);
+    }, 6000);
+  };
+
+  const handleRestoreNote = async (id: string) => {
+    const target = notes.find((n) => n.id === id);
+    if (!target) return;
+    const restored: NoteItem = { ...target, status: "Online" };
+    await storageService.saveNote(restored);
+    const updatedNotes = await storageService.getNotes();
+    setNotes(updatedNotes);
+    if (activeNote && activeNote.id === id) {
+      setActiveNote(restored);
+    }
+    await syncUserStatsAfterNoteChange(updatedNotes);
+  };
+
+  const handleUndoTrash = async () => {
+    if (!undoTrashNote) return;
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    const noteToRestore = undoTrashNote;
+    setUndoTrashNote(null);
+    await storageService.saveNote(noteToRestore);
+    const updatedNotes = await storageService.getNotes();
+    setNotes(updatedNotes);
+    await syncUserStatsAfterNoteChange(updatedNotes);
+  };
+
+  const handlePermanentDeleteNote = async (id: string) => {
+    await storageService.deleteNote(id);
+    const updatedNotes = await storageService.getNotes();
+    setNotes(updatedNotes);
+    await syncUserStatsAfterNoteChange(updatedNotes);
+  };
+
+  const handleEmptyTrash = async () => {
+    const trashed = notes.filter((n) => n.status === "Trashed");
+    for (const item of trashed) {
+      await storageService.deleteNote(item.id);
+    }
+    const updatedNotes = await storageService.getNotes();
+    setNotes(updatedNotes);
+    await syncUserStatsAfterNoteChange(updatedNotes);
   };
 
   const handleAddCategory = async (catName: string) => {
@@ -393,12 +471,13 @@ export default function HomePage() {
   const handleUpdateUser = async (updatedUser: UserProfile) => {
     if (updatedUser.is_logged_in) {
       const userNotes = await storageService.getNotes();
-      const { streak: calculatedStreak, lastDate } = calculateStreakFromNotes(userNotes);
+      const activeList = userNotes.filter((n) => n.status !== "Trashed");
+      const { streak: calculatedStreak, lastDate } = calculateStreakFromNotes(activeList);
       const syncedUser: UserProfile = {
         ...updatedUser,
         streak_days: calculatedStreak > 0 ? calculatedStreak : updatedUser.streak_days,
         last_note_date: lastDate || updatedUser.last_note_date,
-        notes_count: userNotes.length,
+        notes_count: activeList.length,
       };
       setUser(syncedUser);
       setNotes(userNotes);
@@ -421,6 +500,9 @@ export default function HomePage() {
     setActiveTab("home");
   };
 
+  const activeNotes = notes.filter((n) => n.status !== "Trashed");
+  const trashedNotes = notes.filter((n) => n.status === "Trashed");
+
   const appContainerClasses = {
     light: "bg-white text-slate-900",
     sepia: "bg-[#faf6ee] text-[#423120]",
@@ -438,9 +520,11 @@ export default function HomePage() {
           onThemeChange={handleThemeChange}
           onBack={() => setActiveNote(null)}
           onDelete={handleDeleteNote}
+          onRestore={handleRestoreNote}
           onEdit={handleEditNote}
           onTogglePin={handleTogglePin}
           onToggleFavorite={handleToggleFavorite}
+          onToggleArchive={handleToggleArchive}
           onOpenShare={handleOpenShare}
         />
       ) : (
@@ -463,7 +547,7 @@ export default function HomePage() {
               <>
                 <StudyStreakCard
                   days={user.streak_days}
-                  totalNotes={notes.length}
+                  totalNotes={activeNotes.length}
                   theme={theme}
                 />
                 <YouTubeCarousel
@@ -471,7 +555,7 @@ export default function HomePage() {
                   onCreateNoteFromVideo={handleCreateNoteFromVideo}
                 />
                 <RecentNotes
-                  notes={notes}
+                  notes={activeNotes}
                   theme={theme}
                   isLoggedIn={user.is_logged_in}
                   onSelectNote={handleSelectNote}
@@ -491,7 +575,7 @@ export default function HomePage() {
                 onSelectCategory={setSelectedCategoryId}
                 onAddCategory={handleAddCategory}
                 onDeleteCategory={handleDeleteCategory}
-                notes={notes}
+                notes={activeNotes}
                 onSelectNote={handleSelectNote}
               />
             )}
@@ -520,7 +604,7 @@ export default function HomePage() {
                 </div>
                 <div className="mt-2">
                   <RecentNotes
-                    notes={notes}
+                    notes={activeNotes}
                     theme={theme}
                     isLoggedIn={user.is_logged_in}
                     onSelectNote={handleSelectNote}
@@ -535,7 +619,8 @@ export default function HomePage() {
             {activeTab === "profile" && (
               <ProfileView
                 user={user}
-                notes={notes}
+                notes={activeNotes}
+                trashedNotes={trashedNotes}
                 theme={theme}
                 isPasswordRecovery={isPasswordRecovery}
                 initialAuthError={initialAuthError}
@@ -550,6 +635,9 @@ export default function HomePage() {
                 onUserChange={handleUpdateUser}
                 onLogout={handleLogout}
                 onImportNotes={handleImportNotes}
+                onRestoreNote={handleRestoreNote}
+                onPermanentDeleteNote={handlePermanentDeleteNote}
+                onEmptyTrash={handleEmptyTrash}
               />
             )}
           </main>
@@ -585,7 +673,7 @@ export default function HomePage() {
 
       <SearchModal
         isOpen={isSearchOpen}
-        notes={notes}
+        notes={activeNotes}
         theme={theme}
         onClose={() => setIsSearchOpen(false)}
         onSelectNote={handleSelectNote}
@@ -600,6 +688,22 @@ export default function HomePage() {
           setShareNote(null);
         }}
       />
+
+      {/* Undo Toast saat memindahkan catatan ke Tong Sampah */}
+      {undoTrashNote && (
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center justify-between gap-3 text-xs animate-in fade-in slide-in-from-bottom-2">
+          <span className="truncate">
+            🗑️ &ldquo;{undoTrashNote.title}&rdquo; dipindahkan ke Tong Sampah
+          </span>
+          <button
+            type="button"
+            onClick={handleUndoTrash}
+            className="px-3 py-1 rounded-xl bg-amber-400 text-slate-950 font-bold shrink-0 hover:bg-amber-300 transition"
+          >
+            Urungkan
+          </button>
+        </div>
+      )}
 
       {/* Pop-up Nasihat Harian Otomatis saat Pertama Buka Hari Ini */}
       <DailyWisdomModal

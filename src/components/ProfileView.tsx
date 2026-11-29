@@ -12,6 +12,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Sparkles,
+  Trash2,
+  RotateCcw,
 } from "lucide-react";
 import { UserProfile, NoteItem, AppTheme } from "@/lib/types";
 import { THEME_STYLES } from "@/lib/theme";
@@ -20,6 +22,7 @@ import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 interface ProfileViewProps {
   user: UserProfile;
   notes: NoteItem[];
+  trashedNotes?: NoteItem[];
   theme?: AppTheme;
   isPasswordRecovery?: boolean;
   initialAuthError?: string | null;
@@ -28,11 +31,15 @@ interface ProfileViewProps {
   onUserChange: (user: UserProfile) => void;
   onLogout: () => void;
   onImportNotes?: (importedNotes: NoteItem[]) => void;
+  onRestoreNote?: (id: string) => void;
+  onPermanentDeleteNote?: (id: string) => void;
+  onEmptyTrash?: () => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   user,
   notes,
+  trashedNotes = [],
   theme = "light",
   isPasswordRecovery = false,
   initialAuthError = null,
@@ -41,7 +48,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onUserChange,
   onLogout,
   onImportNotes,
+  onRestoreNote,
+  onPermanentDeleteNote,
+  onEmptyTrash,
 }) => {
+  const [showTrash, setShowTrash] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importMessage, setImportMessage] = useState<string>("");
   // Auth Tab: 'login' | 'signup' | 'forgot'
@@ -768,6 +779,81 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <Upload className={`w-4 h-4 ${styles.accentIcon}`} />
               <span>Import Notes (Restore JSON)</span>
             </button>
+
+            {/* Tong Sampah (Soft Delete Recovery) */}
+            <div className={`rounded-2xl border p-3 ${cardBaseClasses}`}>
+              <button
+                type="button"
+                onClick={() => setShowTrash((prev) => !prev)}
+                className="w-full flex items-center justify-between text-xs font-semibold"
+              >
+                <span className="flex items-center gap-2">
+                  <Trash2 className="w-4 h-4 text-rose-500" />
+                  <span>Tong Sampah ({trashedNotes.length})</span>
+                </span>
+                <span className={`text-[11px] ${styles.accentText}`}>
+                  {showTrash ? "Tutup" : "Lihat"}
+                </span>
+              </button>
+
+              {showTrash && (
+                <div className="mt-3 pt-3 border-t border-black/5 space-y-2">
+                  {trashedNotes.length === 0 ? (
+                    <p className="text-[11px] opacity-65 text-center py-2">
+                      Tong sampah kosong.
+                    </p>
+                  ) : (
+                    <>
+                      {trashedNotes.map((tNote) => (
+                        <div
+                          key={tNote.id}
+                          className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-black/5 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold truncate">{tNote.title || "Untitled"}</p>
+                            <p className="text-[10px] opacity-65 truncate">
+                              {tNote.category} {tNote.speaker ? `· ${tNote.speaker}` : ""}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {onRestoreNote && (
+                              <button
+                                type="button"
+                                onClick={() => onRestoreNote(tNote.id)}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 ${styles.primaryBtn}`}
+                                title="Pulihkan Catatan"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Pulihkan</span>
+                              </button>
+                            )}
+                            {onPermanentDeleteNote && (
+                              <button
+                                type="button"
+                                onClick={() => onPermanentDeleteNote(tNote.id)}
+                                className="p-1.5 rounded-lg bg-rose-100 text-rose-700 hover:bg-rose-200 transition"
+                                title="Hapus Permanen"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                      {onEmptyTrash && trashedNotes.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={onEmptyTrash}
+                          className="w-full py-1.5 rounded-xl text-[11px] font-semibold text-rose-600 hover:bg-rose-50 transition"
+                        >
+                          Kosongkan Semua ({trashedNotes.length})
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
 
             <button
               onClick={onLogout}

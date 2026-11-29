@@ -22,6 +22,32 @@ export function sanitizeSafeUrl(rawUrl: string): string | null {
   }
 }
 
+export function formatSecondsToTimestamp(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+export function parseTimestampToSeconds(raw: string): number | null {
+  const cleaned = raw.trim();
+  if (!/^\d{1,3}(:\d{1,2}){1,2}$/.test(cleaned)) return null;
+  const parts = cleaned.split(":").map(Number);
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  if (parts.length === 2) {
+    const [m, s] = parts;
+    if (s >= 60) return null;
+    return m * 60 + s;
+  }
+  const [h, m, s] = parts;
+  if (m >= 60 || s >= 60) return null;
+  return h * 3600 + m * 60 + s;
+}
+
 export function calculateReadingStats(content: string = ""): { words: number; minutes: number } {
   const clean = content
     .replace(/:::[^:]+:::/g, " ")
@@ -83,7 +109,7 @@ export interface NoteItem {
   source?: string;
   episode_no?: string;
   tags: string[];
-  status: "Online" | "Draft" | "Archived";
+  status: "Online" | "Draft" | "Archived" | "Trashed";
   is_pinned?: boolean;
   is_favorite?: boolean;
   date: string;

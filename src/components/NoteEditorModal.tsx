@@ -1,9 +1,25 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { X, Save, Sparkles, Link2 } from "lucide-react";
-import { CategoryItem, NoteItem, AppTheme, formatFullDateTime, sanitizeSafeUrl } from "@/lib/types";
+import { X, Save, Sparkles, Link2, Eye, PenLine, BookOpen, Clock3, ChevronDown, ChevronUp } from "lucide-react";
+import {
+  CategoryItem,
+  NoteItem,
+  AppTheme,
+  formatFullDateTime,
+  sanitizeSafeUrl,
+  formatSecondsToTimestamp,
+  parseTimestampToSeconds,
+} from "@/lib/types";
 import { THEME_STYLES } from "@/lib/theme";
+import { NoteContentRenderer } from "./NoteContentRenderer";
+
+interface SurahSummary {
+  nomor: number;
+  namaLatin: string;
+  jumlahAyat: number;
+  arti: string;
+}
 
 interface NoteEditorModalProps {
   isOpen: boolean;
@@ -13,6 +29,8 @@ interface NoteEditorModalProps {
     speaker?: string;
     category?: string;
     content?: string;
+    videoId?: string;
+    videoUrl?: string;
   } | null;
   categories: CategoryItem[];
   theme?: AppTheme;
@@ -36,7 +54,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const [episodeNo, setEpisodeNo] = useState("");
   const [tagsStr, setTagsStr] = useState("");
   const [content, setContent] = useState("");
-  const [status, setStatus] = useState<"Online" | "Draft">("Online");
+  const [status, setStatus] = useState<"Online" | "Draft" | "Archived">("Online");
 
   // Inline hyperlink insertion state
   const [showLinkForm, setShowLinkForm] = useState(false);
@@ -44,6 +62,26 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const [linkUrl, setLinkUrl] = useState("");
   const [linkError, setLinkError] = useState("");
   const [linkSelection, setLinkSelection] = useState<{ start: number; end: number } | null>(null);
+
+  // Editor Tab: Write vs Preview
+  const [editorTab, setEditorTab] = useState<"write" | "preview">("write");
+
+  // Mini YouTube Player + Live Timestamp state
+  const [showMiniPlayer, setShowMiniPlayer] = useState(true);
+  const [videoTimeSeconds, setVideoTimeSeconds] = useState(0);
+  const [timestampInput, setTimestampInput] = useState("00:00");
+  const [isEditingTimestamp, setIsEditingTimestamp] = useState(false);
+  const miniIframeRef = useRef<HTMLIFrameElement>(null);
+
+  // Quran Ayat Picker state (+ Cari Ayat via EQuran.id API v2)
+  const [showQuranPicker, setShowQuranPicker] = useState(false);
+  const [surahList, setSurahList] = useState<SurahSummary[]>([]);
+  const [surahQuery, setSurahQuery] = useState("");
+  const [selectedSurahNo, setSelectedSurahNo] = useState(1);
+  const [selectedAyatNo, setSelectedAyatNo] = useState(1);
+  const [quranLoading, setQuranLoading] = useState(false);
+  const [quranError, setQuranError] = useState("");
+  const surahCacheRef = useRef<Record<number, any>>({});
 
   const [savedDraft, setSavedDraft] = useState<{
     title: string;
@@ -126,7 +164,13 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       setEpisodeNo(noteToEdit.episode_no || "");
       setTagsStr((noteToEdit.tags || []).join(", "));
       setContent(noteToEdit.content || "");
-      setStatus(noteToEdit.status === "Draft" ? "Draft" : "Online");
+      setStatus(
+        noteToEdit.status === "Draft"
+          ? "Draft"
+          : noteToEdit.status === "Archived"
+          ? "Archived"
+          : "Online"
+      );
     } else if (initialDraft) {
       setTitle(initialDraft.title || "");
       setCategory(initialDraft.category || "Lectures");
@@ -149,7 +193,105 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     setLinkUrl("");
     setLinkError("");
     setLinkSelection(null);
+    setEditorTab("write");
+    setShowMiniPlayer(true);
+    setVideoTimeSeconds(0);
+    setTimestampInput("00:00");
+    setIsEditingTimestamp(false);
+    setShowQuranPicker(false);
+    setQuranError("");
   }, [noteToEdit, initialDraft, isOpen]);
+
+  // Listen to YouTube IFrame postMessage for live playback timestamp
+  const activeVideoId = !noteToEdit ? initialDraft?.videoId : undefined;
+  useEffect(() => {
+    if (!isOpen || !activeVideoId || typeof window === "undefined") return;
+
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        event.origin !== "https://www.youtube-nocookie.com" &&
+        event.origin !== "https://www.youtube.com"
+      ) {
+        return;
+      }
+      try {
+        const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+        const currentTime = data?.info?.currentTime;
+        if (data?.event === "infoDelivery" && typeof currentTime === "number" && Number.isFinite(currentTime)) {
+          const floored = Math.floor(currentTime);
+          setVideoTimeSeconds(floored);
+          if (!isEditingTimestamp) {
+            setTimestampInput(formatSecondsToTimestamp(floored));
+          }
+        }
+      } catch {
+        // ignore non-JSON messages
+      }
+    };
+
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [isOpen, activeVideoId, isEditingTimestamp]);
+
+  // Load 114 surah list once when Quran picker is opened
+  useEffect(() => {
+    if (!showQuranPicker || surahList.length > 0) return;
+
+    if (typeof window !== "undefined") {
+      const cached = localStorage.getItem("qk_equran_surahs_v2");
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setSurahList(parsed);
+            return;
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    let cancelled = false;
+    setQuranLoading(true);
+    setQuranError("");
+    fetch("https://equran.id/api/v2/surat")
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((json) => {
+        if (cancelled) return;
+        const list: SurahSummary[] = Array.isArray(json?.data)
+          ? json.data.map((s: any) => ({
+              nomor: Number(s.nomor),
+              namaLatin: String(s.namaLatin || ""),
+              jumlahAyat: Number(s.jumlahAyat || 1),
+              arti: String(s.arti || ""),
+            }))
+          : [];
+        if (list.length > 0) {
+          setSurahList(list);
+          if (typeof window !== "undefined") {
+            localStorage.setItem("qk_equran_surahs_v2", JSON.stringify(list));
+          }
+        } else {
+          setQuranError("Daftar surat Al-Qur'an gagal dimuat.");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQuranError("Tidak bisa terhubung ke EQuran.id. Cek koneksi internet.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setQuranLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showQuranPicker, surahList.length]);
 
   if (!isOpen) return null;
 
@@ -247,6 +389,67 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     setContent((prev) => prev + snippet);
   };
 
+  const insertAtCursor = (snippet: string) => {
+    const textarea = textareaRef.current;
+    if (!textarea) {
+      setContent((prev) => prev + snippet);
+      return;
+    }
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const next = content.substring(0, start) + snippet + content.substring(end);
+    setContent(next);
+    setTimeout(() => {
+      textarea.focus();
+      const cursor = start + snippet.length;
+      textarea.setSelectionRange(cursor, cursor);
+    }, 10);
+  };
+
+  const handleInsertTimestamp = () => {
+    if (!activeVideoId) return;
+    const parsedSecs = parseTimestampToSeconds(timestampInput);
+    const secs = parsedSecs !== null ? parsedSecs : videoTimeSeconds;
+    const label = formatSecondsToTimestamp(secs);
+    const baseUrl = initialDraft?.videoUrl || `https://www.youtube.com/watch?v=${activeVideoId}`;
+    const safeUrl = sanitizeSafeUrl(baseUrl) || `https://www.youtube.com/watch?v=${activeVideoId}`;
+    const sep = safeUrl.includes("?") ? "&" : "?";
+    insertAtCursor(`[⏱️ ${label}](${safeUrl}${sep}t=${secs}s) `);
+    setIsEditingTimestamp(false);
+  };
+
+  const handleInsertQuranAyat = async () => {
+    setQuranError("");
+    setQuranLoading(true);
+    try {
+      let surahData = surahCacheRef.current[selectedSurahNo];
+      if (!surahData) {
+        const res = await fetch(`https://equran.id/api/v2/surat/${selectedSurahNo}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        surahData = json?.data;
+        if (surahData) {
+          surahCacheRef.current[selectedSurahNo] = surahData;
+        }
+      }
+
+      const ayatList: any[] = Array.isArray(surahData?.ayat) ? surahData.ayat : [];
+      const found = ayatList.find((a) => Number(a?.nomorAyat) === Number(selectedAyatNo));
+      if (!found || typeof found?.teksArab !== "string" || typeof found?.teksIndonesia !== "string") {
+        throw new Error("Ayat tidak ditemukan.");
+      }
+
+      const surahName = surahData?.namaLatin || `Surat ${selectedSurahNo}`;
+      const block = `\n:::arabic\n${found.teksArab.trim()}\n:::\n*Artinya: “${found.teksIndonesia.trim()}” (QS. ${surahName}: ${found.nomorAyat})*\n`;
+      insertAtCursor(block);
+      setShowQuranPicker(false);
+    } catch (err: any) {
+      setQuranError(err?.message || "Gagal mengambil ayat Al-Qur'an.");
+    } finally {
+      setQuranLoading(false);
+    }
+  };
+
   const handleOpenLinkForm = () => {
     const textarea = textareaRef.current;
     if (textarea) {
@@ -329,17 +532,81 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className={`rounded-t-3xl sm:rounded-3xl border w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl animate-in slide-in-from-bottom duration-200 ${styles.modalBg}`}>
         {/* Header */}
-        <div className="px-5 py-4 border-b border-black/10 flex items-center justify-between">
-          <h2 className="text-base font-bold">
+        <div className="px-5 py-3.5 border-b border-black/10 flex items-center justify-between gap-2">
+          <h2 className="text-base font-bold shrink-0">
             {noteToEdit ? "Edit Catatan" : "Catatan Baru"}
           </h2>
+
+          {/* Write / Preview Tab Toggle */}
+          <div className="flex bg-black/5 p-0.5 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setEditorTab("write")}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition ${
+                editorTab === "write" ? `${styles.primaryBtn} shadow-sm` : "opacity-70 hover:opacity-100"
+              }`}
+            >
+              <PenLine className="w-3 h-3" />
+              <span>Tulis</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditorTab("preview")}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition ${
+                editorTab === "preview" ? `${styles.primaryBtn} shadow-sm` : "opacity-70 hover:opacity-100"
+              }`}
+            >
+              <Eye className="w-3 h-3" />
+              <span>Pratinjau</span>
+            </button>
+          </div>
+
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full hover:bg-black/5 flex items-center justify-center opacity-70"
+            className="w-8 h-8 rounded-full hover:bg-black/5 flex items-center justify-center opacity-70 shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Mini Sticky YouTube Player (ketika mencatat dari YouTube Carousel) */}
+        {activeVideoId && (
+          <div className="px-5 pt-3 pb-1 border-b border-black/5">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[11px] font-bold opacity-80 flex items-center gap-1.5">
+                <span>🎬</span>
+                <span>Video Kajian Aktif</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMiniPlayer((prev) => !prev)}
+                className={`text-[11px] font-semibold flex items-center gap-1 ${styles.accentText}`}
+              >
+                <span>{showMiniPlayer ? "Sembunyikan" : "Tampilkan"}</span>
+                {showMiniPlayer ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+
+            {showMiniPlayer && (
+              <div className="aspect-video w-full max-h-40 rounded-2xl overflow-hidden bg-black mb-2 shadow-sm">
+                <iframe
+                  ref={miniIframeRef}
+                  src={`https://www.youtube-nocookie.com/embed/${activeVideoId}?enablejsapi=1&rel=0`}
+                  title={title || "Video Kajian"}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  onLoad={() => {
+                    miniIframeRef.current?.contentWindow?.postMessage(
+                      JSON.stringify({ event: "listening", id: 1, channel: "widget" }),
+                      "https://www.youtube-nocookie.com"
+                    );
+                  }}
+                  className="w-full h-full border-0"
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Draft Recovery Alert */}
         {savedDraft && !noteToEdit && (
@@ -597,6 +864,31 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  setShowQuranPicker((prev) => !prev);
+                  setShowLinkForm(false);
+                }}
+                className={`whitespace-nowrap px-2.5 py-1 text-xs font-semibold rounded-lg border active:scale-95 transition shrink-0 flex items-center gap-1 ${
+                  showQuranPicker ? styles.primaryBtn : styles.badgeBg
+                }`}
+                title="Cari & Sisipkan Ayat Al-Qur'an Otomatis"
+              >
+                <BookOpen className="w-3 h-3" />
+                <span>+ Cari Ayat</span>
+              </button>
+              {activeVideoId && (
+                <button
+                  type="button"
+                  onClick={handleInsertTimestamp}
+                  className={`whitespace-nowrap px-2.5 py-1 text-xs font-semibold rounded-lg border active:scale-95 transition shrink-0 flex items-center gap-1 ${styles.badgeAltBg}`}
+                  title="Sisipkan Timestamp Menit Video Saat Ini"
+                >
+                  <Clock3 className="w-3 h-3" />
+                  <span>+ Timestamp ({timestampInput})</span>
+                </button>
+              )}
+              <button
+                type="button"
                 onClick={() => handleInsertSnippet("translation")}
                 className="whitespace-nowrap px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 active:scale-95 transition shrink-0"
               >
@@ -646,6 +938,122 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
                 ﷽
               </button>
             </div>
+
+            {activeVideoId && (
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-black/5 text-[11px]">
+                <span className="opacity-75">Timestamp video (mm:ss):</span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={timestampInput}
+                    onFocus={() => setIsEditingTimestamp(true)}
+                    onBlur={() => setIsEditingTimestamp(false)}
+                    onChange={(e) => setTimestampInput(e.target.value)}
+                    placeholder="05:30"
+                    className={`w-16 px-2 py-0.5 rounded-lg border text-center font-mono text-xs focus:outline-none ${styles.inputBg}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleInsertTimestamp}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition ${styles.primaryBtn}`}
+                  >
+                    Sisip
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showQuranPicker && (
+              <div className={`p-3 rounded-xl border space-y-2.5 animate-in fade-in ${styles.badgeBg}`}>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold flex items-center gap-1.5">
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>Sisip Ayat Al-Qur&apos;an (Kemenag)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowQuranPicker(false)}
+                    className="text-[11px] opacity-70 hover:opacity-100"
+                  >
+                    Tutup ✕
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  value={surahQuery}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSurahQuery(val);
+                    const q = val.toLowerCase().trim();
+                    const firstMatch = surahList.find(
+                      (s) =>
+                        s.namaLatin.toLowerCase().includes(q) ||
+                        String(s.nomor) === q
+                    );
+                    if (firstMatch) {
+                      setSelectedSurahNo(firstMatch.nomor);
+                      setSelectedAyatNo(1);
+                    }
+                  }}
+                  placeholder="Cari nama atau nomor surat (mis. Al-Baqarah / 2)..."
+                  className={`w-full px-3 py-1.5 rounded-lg border text-xs focus:outline-none focus:ring-2 ${styles.inputBg} ${styles.ringFocus}`}
+                />
+
+                <div className="grid grid-cols-3 gap-2">
+                  <select
+                    value={selectedSurahNo}
+                    onChange={(e) => {
+                      setSelectedSurahNo(Number(e.target.value));
+                      setSelectedAyatNo(1);
+                    }}
+                    className={`col-span-2 px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none ${styles.inputBg}`}
+                  >
+                    {(surahList.length > 0
+                      ? surahList.filter((s) => {
+                          const q = surahQuery.toLowerCase().trim();
+                          if (!q) return true;
+                          return (
+                            s.namaLatin.toLowerCase().includes(q) ||
+                            s.arti.toLowerCase().includes(q) ||
+                            String(s.nomor).includes(q)
+                          );
+                        })
+                      : [{ nomor: 1, namaLatin: "Al-Fatihah", jumlahAyat: 7, arti: "Pembukaan" }]
+                    ).map((s) => (
+                      <option key={s.nomor} value={s.nomor}>
+                        {s.nomor}. {s.namaLatin} ({s.jumlahAyat} ayat)
+                      </option>
+                    ))}
+                  </select>
+
+                  <input
+                    type="number"
+                    min={1}
+                    max={surahList.find((s) => s.nomor === selectedSurahNo)?.jumlahAyat || 286}
+                    value={selectedAyatNo}
+                    onChange={(e) => setSelectedAyatNo(Math.max(1, Number(e.target.value) || 1))}
+                    placeholder="Ayat"
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs focus:outline-none ${styles.inputBg}`}
+                  />
+                </div>
+
+                {quranError && (
+                  <p className="text-[11px] text-rose-600 font-medium">{quranError}</p>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={quranLoading}
+                    onClick={handleInsertQuranAyat}
+                    className={`px-3.5 py-1.5 rounded-lg text-[11px] font-bold transition disabled:opacity-50 ${styles.primaryBtn}`}
+                  >
+                    {quranLoading ? "Mengambil Ayat..." : "Sisipkan Ayat"}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {showLinkForm && (
               <div className={`p-3 rounded-xl border space-y-2 animate-in fade-in ${styles.badgeBg}`}>
@@ -706,30 +1114,43 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             )}
           </div>
 
-          {/* Content Body */}
-          <div>
-            <textarea
-              ref={textareaRef}
-              required
-              rows={11}
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              placeholder="Tuliskan intisari ceramah atau gunakan tombol format di atas..."
-              className={`w-full p-3.5 rounded-xl border border-slate-200 text-sm font-sans focus:outline-none focus:ring-2 leading-relaxed ${styles.ringFocus}`}
-            />
-          </div>
+          {/* Content Body: Tulis vs Pratinjau */}
+          {editorTab === "write" ? (
+            <div>
+              <textarea
+                ref={textareaRef}
+                required
+                rows={11}
+                value={content}
+                onChange={(e) => setContent(e.target.value)}
+                placeholder="Tuliskan intisari ceramah atau gunakan tombol format di atas..."
+                className={`w-full p-3.5 rounded-xl border border-slate-200 text-sm font-sans focus:outline-none focus:ring-2 leading-relaxed ${styles.inputBg} ${styles.ringFocus}`}
+              />
+            </div>
+          ) : (
+            <div className={`min-h-[260px] p-4 rounded-xl border overflow-y-auto ${styles.inputBg}`}>
+              {content.trim() ? (
+                <NoteContentRenderer content={content} readingTheme={theme} />
+              ) : (
+                <p className="text-xs opacity-60 italic">
+                  Belum ada teks untuk dipratinjau. Pindah ke tab Tulis untuk mulai mencatat.
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Footer Submit */}
           <div className="flex items-center justify-between pt-2">
             <div className="flex items-center gap-2">
-              <label className="text-xs text-slate-600">Status:</label>
+              <label className="text-xs opacity-75">Status:</label>
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as any)}
-                className="text-xs px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 font-medium"
+                className={`text-xs px-2 py-1 rounded-lg border font-medium ${styles.inputBg}`}
               >
                 <option value="Online">Posted</option>
                 <option value="Draft">Draft</option>
+                <option value="Archived">Arsip</option>
               </select>
             </div>
 
