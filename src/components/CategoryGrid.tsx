@@ -10,11 +10,16 @@ interface CategoryGridProps {
   theme?: AppTheme;
   selectedCategoryId: string;
   onSelectCategory: (categoryId: string) => void;
-  onAddCategory: (categoryName: string) => void;
+  onAddCategory: (categoryName: string, categoryIcon?: string) => void;
   onDeleteCategory?: (categoryId: string) => void;
   notes: NoteItem[];
   onSelectNote: (note: NoteItem) => void;
 }
+
+const CATEGORY_ICON_PRESETS = [
+  "📌", "📖", "🕌", "🤲", "🌙", "💡", "🌿", "💖",
+  "👨‍👩‍👧", "💰", "📜", "🎓", "🛡️", "✨", "🎯", "✍️",
+];
 
 export const CategoryGrid: React.FC<CategoryGridProps> = ({
   categories,
@@ -29,6 +34,7 @@ export const CategoryGrid: React.FC<CategoryGridProps> = ({
   const styles = THEME_STYLES[theme];
   const [showAddModal, setShowAddModal] = useState(false);
   const [newCatName, setNewCatName] = useState("");
+  const [newCatIcon, setNewCatIcon] = useState("📌");
   const [categoryToDelete, setCategoryToDelete] = useState<CategoryItem | null>(null);
 
   const titleTextClasses = {
@@ -48,8 +54,9 @@ export const CategoryGrid: React.FC<CategoryGridProps> = ({
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (newCatName.trim()) {
-      onAddCategory(newCatName.trim());
+      onAddCategory(newCatName.trim(), newCatIcon.trim() || "📌");
       setNewCatName("");
+      setNewCatIcon("📌");
       setShowAddModal(false);
     }
   };
@@ -267,14 +274,61 @@ export const CategoryGrid: React.FC<CategoryGridProps> = ({
               Buat kategori baru untuk mengelompokkan catatan Anda.
             </p>
             <form onSubmit={handleAddSubmit} className="space-y-4">
-              <input
-                type="text"
-                value={newCatName}
-                onChange={(e) => setNewCatName(e.target.value)}
-                placeholder="Contoh: Muamalah, Sirah, Tazkiyatun Nufs"
-                autoFocus
-                className={`w-full px-4 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 ${styles.inputBg} ${styles.ringFocus}`}
-              />
+              {/* Custom Icon Picker + Input */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-semibold opacity-80">
+                    Pilih Icon Kategori
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] opacity-65">Atau ketik:</span>
+                    <input
+                      type="text"
+                      maxLength={4}
+                      value={newCatIcon}
+                      onChange={(e) => setNewCatIcon(e.target.value)}
+                      className={`w-11 py-1 text-center rounded-lg border text-base focus:outline-none focus:ring-2 ${styles.inputBg} ${styles.ringFocus}`}
+                      aria-label="Custom icon emoji"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-8 gap-1.5">
+                  {CATEGORY_ICON_PRESETS.map((icon) => (
+                    <button
+                      key={icon}
+                      type="button"
+                      onClick={() => setNewCatIcon(icon)}
+                      className={`h-9 rounded-xl flex items-center justify-center text-lg transition hover:scale-110 active:scale-95 ${
+                        newCatIcon === icon
+                          ? `${styles.pillBadge} ring-2 ring-current`
+                          : "bg-black/5 hover:bg-black/10"
+                      }`}
+                    >
+                      {icon}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold opacity-80 mb-1.5">
+                  Nama Kategori
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className={`w-10 h-10 rounded-xl border flex items-center justify-center text-xl shrink-0 ${styles.surfaceMuted}`}>
+                    {newCatIcon.trim() || "📌"}
+                  </span>
+                  <input
+                    type="text"
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                    placeholder="Contoh: Muamalah, Sirah..."
+                    autoFocus
+                    className={`flex-1 px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 ${styles.inputBg} ${styles.ringFocus}`}
+                  />
+                </div>
+              </div>
+
               <div className="flex gap-2 justify-end pt-2">
                 <button
                   type="button"

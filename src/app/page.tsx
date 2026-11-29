@@ -445,11 +445,11 @@ export default function HomePage() {
     await syncUserStatsAfterNoteChange(updatedNotes);
   };
 
-  const handleAddCategory = async (catName: string) => {
+  const handleAddCategory = async (catName: string, catIcon?: string) => {
     const newCat: CategoryItem = {
       id: `cat-${Date.now()}`,
       name: catName,
-      icon: "📌",
+      icon: catIcon?.trim() || "📌",
       bgColor: "bg-teal-50 text-teal-900 border-teal-200",
       count: 0,
     };
