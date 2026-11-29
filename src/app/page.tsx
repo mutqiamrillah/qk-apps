@@ -12,6 +12,7 @@ import { SearchModal } from "@/components/SearchModal";
 import { ProfileView } from "@/components/ProfileView";
 import { ShareQuoteModal } from "@/components/ShareQuoteModal";
 import { DailyWisdomModal } from "@/components/DailyWisdomModal";
+import { YouTubeCarousel, VideoNotePrefill } from "@/components/YouTubeCarousel";
 import { storageService, calculateStreakOnNewNote, calculateStreakFromNotes, toLocalDateString } from "@/lib/storage";
 import {
   supabase,
@@ -57,6 +58,7 @@ export default function HomePage() {
   // Modals state
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [noteToEdit, setNoteToEdit] = useState<NoteItem | null>(null);
+  const [editorInitialDraft, setEditorInitialDraft] = useState<VideoNotePrefill | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [shareNote, setShareNote] = useState<NoteItem | null>(null);
@@ -250,10 +252,22 @@ export default function HomePage() {
       return;
     }
     setNoteToEdit(null);
+    setEditorInitialDraft(null);
+    setIsEditorOpen(true);
+  };
+
+  const handleCreateNoteFromVideo = (prefill: VideoNotePrefill) => {
+    if (!user.is_logged_in) {
+      setActiveTab("profile");
+      return;
+    }
+    setNoteToEdit(null);
+    setEditorInitialDraft(prefill);
     setIsEditorOpen(true);
   };
 
   const handleEditNote = (note: NoteItem) => {
+    setEditorInitialDraft(null);
     setNoteToEdit(note);
     setIsEditorOpen(true);
   };
@@ -452,6 +466,10 @@ export default function HomePage() {
                   totalNotes={notes.length}
                   theme={theme}
                 />
+                <YouTubeCarousel
+                  theme={theme}
+                  onCreateNoteFromVideo={handleCreateNoteFromVideo}
+                />
                 <RecentNotes
                   notes={notes}
                   theme={theme}
@@ -555,9 +573,13 @@ export default function HomePage() {
       <NoteEditorModal
         isOpen={isEditorOpen}
         noteToEdit={noteToEdit}
+        initialDraft={editorInitialDraft}
         categories={categories}
         theme={theme}
-        onClose={() => setIsEditorOpen(false)}
+        onClose={() => {
+          setIsEditorOpen(false);
+          setEditorInitialDraft(null);
+        }}
         onSave={handleSaveNote}
       />
 

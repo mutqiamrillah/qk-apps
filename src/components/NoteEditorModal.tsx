@@ -8,6 +8,12 @@ import { THEME_STYLES } from "@/lib/theme";
 interface NoteEditorModalProps {
   isOpen: boolean;
   noteToEdit: NoteItem | null;
+  initialDraft?: {
+    title?: string;
+    speaker?: string;
+    category?: string;
+    content?: string;
+  } | null;
   categories: CategoryItem[];
   theme?: AppTheme;
   onClose: () => void;
@@ -17,6 +23,7 @@ interface NoteEditorModalProps {
 export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   isOpen,
   noteToEdit,
+  initialDraft = null,
   categories,
   theme = "light",
   onClose,
@@ -52,7 +59,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
   // Cek draft tersimpan saat modal dibuka untuk catatan baru
   useEffect(() => {
-    if (isOpen && !noteToEdit && typeof window !== "undefined") {
+    if (isOpen && !noteToEdit && !initialDraft && typeof window !== "undefined") {
       const draftJson = localStorage.getItem("qk_editor_draft");
       if (draftJson) {
         try {
@@ -67,7 +74,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     } else {
       setSavedDraft(null);
     }
-  }, [isOpen, noteToEdit]);
+  }, [isOpen, noteToEdit, initialDraft]);
 
   // Auto-save draft effect per ketikan (debounced)
   useEffect(() => {
@@ -120,6 +127,14 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       setTagsStr((noteToEdit.tags || []).join(", "));
       setContent(noteToEdit.content || "");
       setStatus(noteToEdit.status === "Draft" ? "Draft" : "Online");
+    } else if (initialDraft) {
+      setTitle(initialDraft.title || "");
+      setCategory(initialDraft.category || "Lectures");
+      setSpeaker(initialDraft.speaker || "");
+      setEpisodeNo("");
+      setTagsStr("");
+      setContent(initialDraft.content || "");
+      setStatus("Online");
     } else {
       setTitle("");
       setCategory("Lectures");
@@ -134,7 +149,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     setLinkUrl("");
     setLinkError("");
     setLinkSelection(null);
-  }, [noteToEdit, isOpen]);
+  }, [noteToEdit, initialDraft, isOpen]);
 
   if (!isOpen) return null;
 
