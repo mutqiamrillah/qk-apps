@@ -10,6 +10,9 @@ import {
   sanitizeSafeUrl,
   formatSecondsToTimestamp,
   parseTimestampToSeconds,
+  extractYouTubeInfo,
+  buildYouTubeUrlWithTimestamp,
+  extractYouTubeCurrentTimeFromMessage,
 } from "@/lib/types";
 import { THEME_STYLES } from "@/lib/theme";
 import { NoteContentRenderer } from "./NoteContentRenderer";
@@ -66,13 +69,6 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   // Editor Tab: Write vs Preview
   const [editorTab, setEditorTab] = useState<"write" | "preview">("write");
 
-  // Mini YouTube Player + Live Timestamp state
-  const [showMiniPlayer, setShowMiniPlayer] = useState(true);
-  const [videoTimeSeconds, setVideoTimeSeconds] = useState(0);
-  const [timestampInput, setTimestampInput] = useState("00:00");
-  const [isEditingTimestamp, setIsEditingTimestamp] = useState(false);
-  const miniIframeRef = useRef<HTMLIFrameElement>(null);
-
   // Quran Ayat Picker state (+ Cari Ayat via EQuran.id API v2)
   const [showQuranPicker, setShowQuranPicker] = useState(false);
   const [surahList, setSurahList] = useState<SurahSummary[]>([]);
@@ -90,10 +86,23 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     episodeNo: string;
     tagsStr: string;
     content: string;
+    videoId?: string;
+    videoUrl?: string;
+    videoTimeSeconds?: number;
     updatedAt: string;
   } | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Mini YouTube Player + Live Timestamp state (persists across new note, local draft, and saved noteToEdit)
+  const [activeVideoId, setActiveVideoId] = useState<string | undefined>(undefined);
+  const [activeVideoUrl, setActiveVideoUrl] = useState<string | undefined>(undefined);
+  const [initialStartSeconds, setInitialStartSeconds] = useState(0);
+  const [showMiniPlayer, setShowMiniPlayer] = useState(true);
+  const [videoTimeSeconds, setVideoTimeSeconds] = useState(0);
+  const [timestampInput, setTimestampInput] = useState("00:00");
+  const [isEditingTimestamp, setIsEditingTimestamp] = useState(false);
+  const miniIframeRef = useRef<HTMLIFrameElement>(null);
 
   // Cek draft tersimpan saat modal dibuka untuk catatan baru
   useEffect(() => {
@@ -121,6 +130,9 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
     if (title.trim() || content.trim()) {
       const timer = setTimeout(() => {
+        const resumeUrl = activeVideoId
+          ? buildYouTubeUrlWithTimestamp(activeVideoUrl || activeVideoId, videoTimeSeconds)
+          : undefined;
         localStorage.setItem(
           "qk_editor_draft",
           JSON.stringify({
@@ -130,13 +142,28 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             episodeNo,
             tagsStr,
             content,
+            videoId: activeVideoId,
+            videoUrl: resumeUrl,
+            videoTimeSeconds,
             updatedAt: new Date().toISOString(),
           })
         );
       }, 700);
       return () => clearTimeout(timer);
     }
-  }, [isOpen, noteToEdit, title, category, speaker, episodeNo, tagsStr, content]);
+  }, [
+    isOpen,
+    noteToEdit,
+    title,
+    category,
+    speaker,
+    episodeNo,
+    tagsStr,
+    content,
+    activeVideoId,
+    activeVideoUrl,
+    videoTimeSeconds,
+  ]);
 
   const handleRestoreDraft = () => {
     if (!savedDraft) return;
@@ -146,6 +173,24 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     setEpisodeNo(savedDraft.episodeNo || "");
     setTagsStr(savedDraft.tagsStr || "");
     setContent(savedDraft.content || "");
+    const yt =
+      extractYouTubeInfo(savedDraft.videoUrl || "") ||
+      extractYouTubeInfo(savedDraft.content || "") ||
+      (savedDraft.videoId
+        ? {
+            videoId: savedDraft.videoId,
+            baseUrl: `https://www.youtube.com/watch?v=${savedDraft.videoId}`,
+            startSeconds: savedDraft.videoTimeSeconds || 0,
+          }
+        : null);
+    if (yt) {
+      const start = Math.max(yt.startSeconds, savedDraft.videoTimeSeconds || 0);
+      setActiveVideoId(yt.videoId);
+      setActiveVideoUrl(yt.baseUrl);
+      setInitialStartSeconds(start);
+      setVideoTimeSeconds(start);
+      setTimestampInput(formatSecondsToTimestamp(start));
+    }
     setSavedDraft(null);
   };
 
@@ -171,6 +216,16 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
           ? "Archived"
           : "Online"
       );
+
+      const yt =
+        extractYouTubeInfo(noteToEdit.source || "") ||
+        extractYouTubeInfo(noteToEdit.content || "");
+      setActiveVideoId(yt?.videoId);
+      setActiveVideoUrl(yt?.baseUrl);
+      const start = yt?.startSeconds ?? 0;
+      setInitialStartSeconds(start);
+      setVideoTimeSeconds(start);
+      setTimestampInput(formatSecondsToTimestamp(start));
     } else if (initialDraft) {
       setTitle(initialDraft.title || "");
       setCategory(initialDraft.category || "Lectures");
@@ -179,6 +234,22 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       setTagsStr("");
       setContent(initialDraft.content || "");
       setStatus("Online");
+
+      const yt =
+        extractYouTubeInfo(initialDraft.videoUrl || "") ||
+        (initialDraft.videoId
+          ? {
+              videoId: initialDraft.videoId,
+              baseUrl: `https://www.youtube.com/watch?v=${initialDraft.videoId}`,
+              startSeconds: 0,
+            }
+          : null);
+      setActiveVideoId(yt?.videoId);
+      setActiveVideoUrl(yt?.baseUrl);
+      const start = yt?.startSeconds ?? 0;
+      setInitialStartSeconds(start);
+      setVideoTimeSeconds(start);
+      setTimestampInput(formatSecondsToTimestamp(start));
     } else {
       setTitle("");
       setCategory("Lectures");
@@ -187,6 +258,11 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       setTagsStr("");
       setContent("");
       setStatus("Online");
+      setActiveVideoId(undefined);
+      setActiveVideoUrl(undefined);
+      setInitialStartSeconds(0);
+      setVideoTimeSeconds(0);
+      setTimestampInput("00:00");
     }
     setShowLinkForm(false);
     setLinkText("");
@@ -195,37 +271,22 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     setLinkSelection(null);
     setEditorTab("write");
     setShowMiniPlayer(true);
-    setVideoTimeSeconds(0);
-    setTimestampInput("00:00");
     setIsEditingTimestamp(false);
     setShowQuranPicker(false);
     setQuranError("");
   }, [noteToEdit, initialDraft, isOpen]);
 
   // Listen to YouTube IFrame postMessage for live playback timestamp
-  const activeVideoId = !noteToEdit ? initialDraft?.videoId : undefined;
   useEffect(() => {
     if (!isOpen || !activeVideoId || typeof window === "undefined") return;
 
     const handleMessage = (event: MessageEvent) => {
-      if (
-        event.origin !== "https://www.youtube-nocookie.com" &&
-        event.origin !== "https://www.youtube.com"
-      ) {
-        return;
-      }
-      try {
-        const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
-        const currentTime = data?.info?.currentTime;
-        if (data?.event === "infoDelivery" && typeof currentTime === "number" && Number.isFinite(currentTime)) {
-          const floored = Math.floor(currentTime);
-          setVideoTimeSeconds(floored);
-          if (!isEditingTimestamp) {
-            setTimestampInput(formatSecondsToTimestamp(floored));
-          }
+      const floored = extractYouTubeCurrentTimeFromMessage(event);
+      if (floored !== null) {
+        setVideoTimeSeconds(floored);
+        if (!isEditingTimestamp) {
+          setTimestampInput(formatSecondsToTimestamp(floored));
         }
-      } catch {
-        // ignore non-JSON messages
       }
     };
 
@@ -411,10 +472,8 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     const parsedSecs = parseTimestampToSeconds(timestampInput);
     const secs = parsedSecs !== null ? parsedSecs : videoTimeSeconds;
     const label = formatSecondsToTimestamp(secs);
-    const baseUrl = initialDraft?.videoUrl || `https://www.youtube.com/watch?v=${activeVideoId}`;
-    const safeUrl = sanitizeSafeUrl(baseUrl) || `https://www.youtube.com/watch?v=${activeVideoId}`;
-    const sep = safeUrl.includes("?") ? "&" : "?";
-    insertAtCursor(`[⏱️ ${label}](${safeUrl}${sep}t=${secs}s) `);
+    const resumeUrl = buildYouTubeUrlWithTimestamp(activeVideoUrl || activeVideoId, secs);
+    insertAtCursor(`[⏱️ ${label}](${resumeUrl}) `);
     setIsEditingTimestamp(false);
   };
 
@@ -504,17 +563,48 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       .map((t) => t.trim().replace(/^#/, ""))
       .filter(Boolean);
 
+    const parsedInputSeconds = parseTimestampToSeconds(timestampInput);
+    const resumeSeconds =
+      videoTimeSeconds > 0
+        ? videoTimeSeconds
+        : parsedInputSeconds !== null
+        ? parsedInputSeconds
+        : initialStartSeconds;
+
+    let finalSource = noteToEdit?.source;
+    let finalContent = content;
+
+    if (activeVideoId) {
+      const updatedVideoUrl = buildYouTubeUrlWithTimestamp(
+        activeVideoUrl || activeVideoId,
+        resumeSeconds
+      );
+      finalSource = updatedVideoUrl;
+      // Perbarui URL pada baris "Sumber Video: [judul](url)" agar selalu menyimpan menit terakhir ditonton
+      finalContent = content.replace(
+        /^(Sumber Video:\s*\[[^\]]+\]\()([^)\s]+)(\))/m,
+        (_, prefix, existingUrl, suffix) => {
+          const info = extractYouTubeInfo(existingUrl);
+          if (info && info.videoId === activeVideoId) {
+            return `${prefix}${updatedVideoUrl}${suffix}`;
+          }
+          return `${prefix}${existingUrl}${suffix}`;
+        }
+      );
+    }
+
     const nowIso = new Date().toISOString();
     const updatedNote: NoteItem = {
       id: noteToEdit ? noteToEdit.id : `note-${Date.now()}`,
       title: title.trim() || "Untitled Note",
       category,
       speaker: speaker.trim() || undefined,
+      source: finalSource,
       episode_no: episodeNo.trim() || undefined,
       tags,
       status,
       date: noteToEdit?.date || formatFullDateTime(undefined, nowIso),
-      content,
+      content: finalContent,
       created_at: noteToEdit?.created_at || nowIso,
       updated_at: nowIso,
     };
@@ -591,7 +681,9 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               <div className="aspect-video w-full max-h-40 rounded-2xl overflow-hidden bg-black mb-2 shadow-sm">
                 <iframe
                   ref={miniIframeRef}
-                  src={`https://www.youtube-nocookie.com/embed/${activeVideoId}?enablejsapi=1&rel=0`}
+                  src={`https://www.youtube-nocookie.com/embed/${activeVideoId}?enablejsapi=1&rel=0${
+                    initialStartSeconds > 0 ? `&start=${initialStartSeconds}` : ""
+                  }`}
                   title={title || "Video Kajian"}
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   allowFullScreen

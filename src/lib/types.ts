@@ -48,6 +48,113 @@ export function parseTimestampToSeconds(raw: string): number | null {
   return h * 3600 + m * 60 + s;
 }
 
+function parseYouTubeTimeParam(val: string | null): number {
+  if (!val) return 0;
+  const trimmed = val.trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  const sOnly = trimmed.match(/^(\d+)s$/i);
+  if (sOnly) return Number(sOnly[1]);
+  const hms = trimmed.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/i);
+  if (hms && (hms[1] || hms[2] || hms[3])) {
+    return Number(hms[1] || 0) * 3600 + Number(hms[2] || 0) * 60 + Number(hms[3] || 0);
+  }
+  return 0;
+}
+
+export function extractYouTubeInfo(
+  rawTextOrUrl: string
+): { videoId: string; baseUrl: string; startSeconds: number } | null {
+  if (!rawTextOrUrl) return null;
+  const urlMatch = rawTextOrUrl.match(
+    /https?:\/\/(?:www\.|m\.)?(?:youtube\.com|youtube-nocookie\.com|youtu\.be)[^\s)\]"'<>]+/i
+  );
+  const candidate = urlMatch ? urlMatch[0] : rawTextOrUrl.trim();
+  if (!candidate.startsWith("http")) return null;
+
+  try {
+    const parsed = new URL(candidate);
+    let videoId = "";
+    if (parsed.hostname.includes("youtu.be")) {
+      videoId = parsed.pathname.replace(/^\//, "").split("/")[0] || "";
+    } else if (parsed.pathname.startsWith("/shorts/")) {
+      videoId = parsed.pathname.split("/")[2] || "";
+    } else if (parsed.pathname.startsWith("/embed/")) {
+      videoId = parsed.pathname.split("/")[2] || "";
+    } else {
+      videoId = parsed.searchParams.get("v") || "";
+    }
+
+    if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
+
+    const startSeconds = Math.max(
+      0,
+      parseYouTubeTimeParam(parsed.searchParams.get("t")) ||
+        parseYouTubeTimeParam(parsed.searchParams.get("start"))
+    );
+
+    const cleanUrl = new URL(parsed.toString());
+    cleanUrl.searchParams.delete("t");
+    cleanUrl.searchParams.delete("start");
+    if (cleanUrl.hostname.includes("youtube-nocookie.com")) {
+      return {
+        videoId,
+        baseUrl: `https://www.youtube.com/watch?v=${videoId}`,
+        startSeconds,
+      };
+    }
+    return { videoId, baseUrl: cleanUrl.toString(), startSeconds };
+  } catch {
+    return null;
+  }
+}
+
+export function buildYouTubeUrlWithTimestamp(
+  baseUrlOrId: string,
+  seconds: number
+): string {
+  const safeSeconds = Math.max(0, Math.floor(seconds));
+  const fallbackBase = /^[a-zA-Z0-9_-]{11}$/.test(baseUrlOrId.trim())
+    ? `https://www.youtube.com/watch?v=${baseUrlOrId.trim()}`
+    : baseUrlOrId;
+  const safeUrl = sanitizeSafeUrl(fallbackBase) || fallbackBase;
+
+  try {
+    const parsed = new URL(safeUrl);
+    parsed.searchParams.delete("start");
+    if (safeSeconds > 0) {
+      parsed.searchParams.set("t", `${safeSeconds}s`);
+    } else {
+      parsed.searchParams.delete("t");
+    }
+    return parsed.toString();
+  } catch {
+    return safeUrl;
+  }
+}
+
+export function extractYouTubeCurrentTimeFromMessage(event: MessageEvent): number | null {
+  if (
+    event.origin !== "https://www.youtube-nocookie.com" &&
+    event.origin !== "https://www.youtube.com"
+  ) {
+    return null;
+  }
+  try {
+    const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+    const currentTime = data?.info?.currentTime;
+    if (
+      data?.event === "infoDelivery" &&
+      typeof currentTime === "number" &&
+      Number.isFinite(currentTime)
+    ) {
+      return Math.max(0, Math.floor(currentTime));
+    }
+  } catch {
+    // ignore non-JSON messages
+  }
+  return null;
+}
+
 export function calculateReadingStats(content: string = ""): { words: number; minutes: number } {
   const clean = content
     .replace(/:::[^:]+:::/g, " ")

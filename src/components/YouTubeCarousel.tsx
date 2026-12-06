@@ -1,8 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Play, ExternalLink, FilePlus2, X, Youtube, Plus, Trash2 } from "lucide-react";
-import { AppTheme } from "@/lib/types";
+import {
+  AppTheme,
+  buildYouTubeUrlWithTimestamp,
+  extractYouTubeCurrentTimeFromMessage,
+} from "@/lib/types";
 import { THEME_STYLES } from "@/lib/theme";
 import type { YouTubeVideoItem } from "@/app/api/youtube-videos/route";
 
@@ -74,14 +78,19 @@ function parseChannelInput(raw: string): { type: "id" | "handle"; value: string 
   return null;
 }
 
-function buildVideoNotePrefill(video: YouTubeVideoItem, speakerName: string): VideoNotePrefill {
+function buildVideoNotePrefill(
+  video: YouTubeVideoItem,
+  speakerName: string,
+  startSeconds = 0
+): VideoNotePrefill {
+  const resumeUrl = buildYouTubeUrlWithTimestamp(video.url, startSeconds);
   return {
     title: video.title,
     speaker: speakerName,
     category: "Lectures",
-    content: `Sumber Video: [${video.title}](${video.url})\n\n## Intisari Kajian\n- `,
+    content: `Sumber Video: [${video.title}](${resumeUrl})\n\n## Intisari Kajian\n- `,
     videoId: video.id,
-    videoUrl: video.url,
+    videoUrl: resumeUrl,
   };
 }
 
@@ -95,6 +104,23 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
   const [activeVideo, setActiveVideo] = useState<YouTubeVideoItem | null>(null);
+  const [modalVideoSeconds, setModalVideoSeconds] = useState(0);
+  const modalIframeRef = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    if (!activeVideo) {
+      setModalVideoSeconds(0);
+      return;
+    }
+    const handleMessage = (event: MessageEvent) => {
+      const t = extractYouTubeCurrentTimeFromMessage(event);
+      if (t !== null) {
+        setModalVideoSeconds(t);
+      }
+    };
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [activeVideo]);
 
   // Add custom channel state
   const [showAddChannel, setShowAddChannel] = useState(false);
@@ -239,10 +265,10 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
     kyutsii: "bg-[#fff9fb] border-[#fbcfe8] shadow-sm hover:border-pink-400 text-[#4a152b]",
   }[theme];
 
-  const handleCatatVideo = (video: YouTubeVideoItem) => {
+  const handleCatatVideo = (video: YouTubeVideoItem, startSeconds = 0) => {
     if (!onCreateNoteFromVideo) return;
     setActiveVideo(null);
-    onCreateNoteFromVideo(buildVideoNotePrefill(video, activeChannel.name));
+    onCreateNoteFromVideo(buildVideoNotePrefill(video, activeChannel.name, startSeconds));
   };
 
   return (
@@ -480,10 +506,17 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
             {/* Responsive Embed Iframe */}
             <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black shadow-inner">
               <iframe
-                src={`https://www.youtube-nocookie.com/embed/${activeVideo.id}?autoplay=1&rel=0`}
+                ref={modalIframeRef}
+                src={`https://www.youtube-nocookie.com/embed/${activeVideo.id}?autoplay=1&enablejsapi=1&rel=0`}
                 title={activeVideo.title}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen
+                onLoad={() => {
+                  modalIframeRef.current?.contentWindow?.postMessage(
+                    JSON.stringify({ event: "listening", id: 1, channel: "widget" }),
+                    "https://www.youtube-nocookie.com"
+                  );
+                }}
                 className="w-full h-full border-0"
               />
             </div>
@@ -502,7 +535,7 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
               {onCreateNoteFromVideo && (
                 <button
                   type="button"
-                  onClick={() => handleCatatVideo(activeVideo)}
+                  onClick={() => handleCatatVideo(activeVideo, modalVideoSeconds)}
                   className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-md transition active:scale-95 ${styles.primaryBtn}`}
                 >
                   <FilePlus2 className="w-3.5 h-3.5" />
