@@ -5,7 +5,7 @@ import { Sparkles } from "lucide-react";
 import { AppTheme } from "@/lib/types";
 import { THEME_STYLES } from "@/lib/theme";
 
-const ANNOUNCEMENT_STORAGE_KEY = "qk_feature_announcement_v2026_12_12";
+const ANNOUNCEMENT_STORAGE_KEY = "qk_feature_announcement_v2026_12_12_v2";
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 interface AnnouncementState {
@@ -97,6 +97,9 @@ export const FeatureAnnouncementBanner: React.FC<FeatureAnnouncementBannerProps>
               </li>
               <li>
                 • <strong>Animasi Loading:</strong> Indikator proses saat simpan, hapus, dan sinkronisasi data.
+              </li>
+              <li>
+                • <strong>Seleksi Teks di Mode Baca:</strong> Teks catatan (termasuk ayat &amp; kutipan) kini bisa diblok dan disalin langsung saat membaca.
               </li>
             </ul>
           </div>
