@@ -85,7 +85,13 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                   </span>
                 </div>
                 <p className="text-xs opacity-70 mt-0.5 truncate">
-                  {[note.category, note.speaker].filter(Boolean).join(" · ")}
+                  {[
+                    note.category,
+                    note.speaker,
+                    note.created_by ? `by ${note.created_by}` : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </p>
                 {note.tags.length > 0 && (
                   <div className="flex gap-1.5 mt-1.5">

@@ -394,6 +394,25 @@ export const storageService = {
             .order("created_at", { ascending: false });
 
           if (!error && data) {
+            const userNotesKey = `${STORAGE_KEYS.NOTES}_${authData.user.id}`;
+            // Pertahankan created_by lokal jika kolom created_by belum di-alter di Supabase
+            const localCreatedByMap = new Map<string, string>();
+            try {
+              const cachedRaw = localStorage.getItem(userNotesKey);
+              if (cachedRaw) {
+                const cachedArr = JSON.parse(cachedRaw);
+                if (Array.isArray(cachedArr)) {
+                  for (const item of cachedArr) {
+                    if (item?.id && item?.created_by) {
+                      localCreatedByMap.set(item.id, item.created_by);
+                    }
+                  }
+                }
+              }
+            } catch {
+              // ignore corrupt cache
+            }
+
             const mapped: NoteItem[] = data.map((d: any) => ({
               id: d.id,
               title: d.title,
@@ -405,6 +424,7 @@ export const storageService = {
               status: d.status || "Online",
               is_pinned: Boolean(d.is_pinned),
               is_favorite: Boolean(d.is_favorite),
+              created_by: d.created_by || localCreatedByMap.get(d.id) || undefined,
               date: d.date || new Date(d.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
               content: d.content || "",
               user_id: d.user_id,
@@ -412,7 +432,6 @@ export const storageService = {
               updated_at: d.updated_at,
             }));
 
-            const userNotesKey = `${STORAGE_KEYS.NOTES}_${authData.user.id}`;
             localStorage.setItem(userNotesKey, JSON.stringify(mapped));
             return mapped;
           } else if (error) {
@@ -470,6 +489,7 @@ export const storageService = {
             status: cleanNote.status,
             is_pinned: Boolean(cleanNote.is_pinned),
             is_favorite: Boolean(cleanNote.is_favorite),
+            created_by: cleanNote.created_by || null,
             date: cleanNote.date,
             content: cleanNote.content,
             updated_at: now,
@@ -477,10 +497,21 @@ export const storageService = {
 
           const { error: upsertErr } = await supabase.from("notes").upsert(notePayload);
           if (upsertErr) {
-            // Fallback jika kolom is_pinned/is_favorite belum di-alter di Supabase
-            if (upsertErr.message?.includes("is_pinned") || upsertErr.message?.includes("is_favorite")) {
+            // Fallback jika kolom opsional belum di-alter di Supabase
+            let shouldRetry = false;
+            if (upsertErr.message?.includes("is_pinned")) {
               delete notePayload.is_pinned;
+              shouldRetry = true;
+            }
+            if (upsertErr.message?.includes("is_favorite")) {
               delete notePayload.is_favorite;
+              shouldRetry = true;
+            }
+            if (upsertErr.message?.includes("created_by")) {
+              delete notePayload.created_by;
+              shouldRetry = true;
+            }
+            if (shouldRetry) {
               await supabase.from("notes").upsert(notePayload);
             } else {
               console.error("Supabase save note error:", upsertErr);

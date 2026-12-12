@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { Loader2 } from "lucide-react";
 import { Header } from "@/components/Header";
 import { StudyStreakCard } from "@/components/StudyStreakCard";
 import { RecentNotes } from "@/components/RecentNotes";
@@ -13,6 +14,7 @@ import { ProfileView } from "@/components/ProfileView";
 import { ShareQuoteModal } from "@/components/ShareQuoteModal";
 import { DailyWisdomModal } from "@/components/DailyWisdomModal";
 import { YouTubeCarousel, VideoNotePrefill } from "@/components/YouTubeCarousel";
+import { FeatureAnnouncementBanner } from "@/components/FeatureAnnouncementBanner";
 import { storageService, calculateStreakOnNewNote, calculateStreakFromNotes, toLocalDateString } from "@/lib/storage";
 import {
   supabase,
@@ -57,12 +59,14 @@ export default function HomePage() {
 
   // Modals state
   const [isEditorOpen, setIsEditorOpen] = useState(false);
+  const [autoStartVoice, setAutoStartVoice] = useState(false);
   const [noteToEdit, setNoteToEdit] = useState<NoteItem | null>(null);
   const [editorInitialDraft, setEditorInitialDraft] = useState<VideoNotePrefill | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [shareNote, setShareNote] = useState<NoteItem | null>(null);
   const [undoTrashNote, setUndoTrashNote] = useState<NoteItem | null>(null);
+  const [isUndoingTrash, setIsUndoingTrash] = useState(false);
   const undoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Daily Wisdom (Nasihat Al-Qur'an & Hadits harian)
@@ -256,6 +260,18 @@ export default function HomePage() {
     }
     setNoteToEdit(null);
     setEditorInitialDraft(null);
+    setAutoStartVoice(false);
+    setIsEditorOpen(true);
+  };
+
+  const handleCreateVoiceNote = () => {
+    if (!user.is_logged_in) {
+      setActiveTab("profile");
+      return;
+    }
+    setNoteToEdit(null);
+    setEditorInitialDraft(null);
+    setAutoStartVoice(true);
     setIsEditorOpen(true);
   };
 
@@ -266,12 +282,14 @@ export default function HomePage() {
     }
     setNoteToEdit(null);
     setEditorInitialDraft(prefill);
+    setAutoStartVoice(false);
     setIsEditorOpen(true);
   };
 
   const handleEditNote = (note: NoteItem) => {
     setEditorInitialDraft(null);
     setNoteToEdit(note);
+    setAutoStartVoice(false);
     setIsEditorOpen(true);
   };
 
@@ -299,10 +317,34 @@ export default function HomePage() {
     await handleSaveNote(updatedNote);
   };
 
-  const handleImportNotes = async (importedNotes: NoteItem[]) => {
+  const handleImportNotes = async (
+    importedNotes: NoteItem[],
+    options?: { isSharedSingle?: boolean }
+  ) => {
     try {
       for (const item of importedNotes) {
-        await storageService.saveNote(item);
+        const isFromOtherUser = Boolean(
+          options?.isSharedSingle || (item.user_id && item.user_id !== user.id)
+        );
+        const nowIso = new Date().toISOString();
+        const normalizedNote: NoteItem = {
+          ...item,
+          id: isFromOtherUser
+            ? `note-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+            : item.id,
+          user_id: user.id,
+          // Pertahankan created_by asli dari pengexport
+          created_by: item.created_by,
+          is_pinned: isFromOtherUser ? false : Boolean(item.is_pinned),
+          is_favorite: isFromOtherUser ? false : Boolean(item.is_favorite),
+          status:
+            isFromOtherUser && item.status === "Trashed"
+              ? "Online"
+              : item.status || "Online",
+          created_at: item.created_at || nowIso,
+          updated_at: nowIso,
+        };
+        await storageService.saveNote(normalizedNote);
       }
       const refreshedNotes = await storageService.getNotes();
       setNotes(refreshedNotes);
@@ -329,7 +371,12 @@ export default function HomePage() {
 
   const handleSaveNote = async (savedNote: NoteItem) => {
     const isNewNote = !notes.some((n) => n.id === savedNote.id);
-    const updated = await storageService.saveNote(savedNote);
+    const noteWithAuthor: NoteItem = {
+      ...savedNote,
+      created_by:
+        savedNote.created_by || (isNewNote ? user.name?.trim() || undefined : undefined),
+    };
+    const updated = await storageService.saveNote(noteWithAuthor);
 
     // Langsung update active note agar tampilan NoteReader langsung ter-refresh seketika
     if (activeNote && activeNote.id === updated.id) {
@@ -418,14 +465,19 @@ export default function HomePage() {
   };
 
   const handleUndoTrash = async () => {
-    if (!undoTrashNote) return;
+    if (!undoTrashNote || isUndoingTrash) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     const noteToRestore = undoTrashNote;
-    setUndoTrashNote(null);
-    await storageService.saveNote(noteToRestore);
-    const updatedNotes = await storageService.getNotes();
-    setNotes(updatedNotes);
-    await syncUserStatsAfterNoteChange(updatedNotes);
+    setIsUndoingTrash(true);
+    try {
+      await storageService.saveNote(noteToRestore);
+      const updatedNotes = await storageService.getNotes();
+      setNotes(updatedNotes);
+      await syncUserStatsAfterNoteChange(updatedNotes);
+      setUndoTrashNote(null);
+    } finally {
+      setIsUndoingTrash(false);
+    }
   };
 
   const handlePermanentDeleteNote = async (id: string) => {
@@ -511,12 +563,13 @@ export default function HomePage() {
   }[theme];
 
   return (
-    <div className={`min-h-screen flex flex-col relative select-none transition-colors duration-200 ${appContainerClasses}`}>
+    <div className={`min-h-screen flex flex-col relative transition-colors duration-200 ${activeNote ? "select-text" : "select-none"} ${appContainerClasses}`}>
       {activeNote ? (
         /* --- VIEW READER JIKA SEDANG BUKA CATATAN --- */
         <NoteReader
           note={activeNote}
           theme={theme}
+          currentUserName={user.name}
           onThemeChange={handleThemeChange}
           onBack={() => setActiveNote(null)}
           onDelete={handleDeleteNote}
@@ -545,6 +598,7 @@ export default function HomePage() {
           <main className="flex-1">
             {activeTab === "home" && (
               <>
+                <FeatureAnnouncementBanner theme={theme} />
                 <StudyStreakCard
                   days={user.streak_days}
                   totalNotes={activeNotes.length}
@@ -563,6 +617,7 @@ export default function HomePage() {
                   onLoginClick={() => setActiveTab("profile")}
                   onTogglePin={handleTogglePin}
                   onToggleFavorite={handleToggleFavorite}
+                  onImportNotes={handleImportNotes}
                 />
               </>
             )}
@@ -652,6 +707,7 @@ export default function HomePage() {
               if (tab === "search") setIsSearchOpen(true);
             }}
             onNewNoteClick={handleCreateNewNote}
+            onVoiceNoteClick={handleCreateVoiceNote}
             showFab={user.is_logged_in && activeTab !== "profile"}
           />
         </>
@@ -664,8 +720,10 @@ export default function HomePage() {
         initialDraft={editorInitialDraft}
         categories={categories}
         theme={theme}
+        autoStartVoice={autoStartVoice}
         onClose={() => {
           setIsEditorOpen(false);
+          setAutoStartVoice(false);
           setEditorInitialDraft(null);
         }}
         onSave={handleSaveNote}
@@ -697,10 +755,18 @@ export default function HomePage() {
           </span>
           <button
             type="button"
+            disabled={isUndoingTrash}
             onClick={handleUndoTrash}
-            className="px-3 py-1 rounded-xl bg-amber-400 text-slate-950 font-bold shrink-0 hover:bg-amber-300 transition"
+            className="px-3 py-1 rounded-xl bg-amber-400 text-slate-950 font-bold shrink-0 hover:bg-amber-300 transition flex items-center gap-1 disabled:opacity-70"
           >
-            Urungkan
+            {isUndoingTrash ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>Memulihkan...</span>
+              </>
+            ) : (
+              <span>Urungkan</span>
+            )}
           </button>
         </div>
       )}

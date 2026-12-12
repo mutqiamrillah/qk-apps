@@ -1,9 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
-import { NoteItem, AppTheme, formatFullDateTime, calculateReadingStats } from "@/lib/types";
+import React, { useState, useRef } from "react";
+import {
+  NoteItem,
+  AppTheme,
+  formatFullDateTime,
+  calculateReadingStats,
+  parseImportedNotesJson,
+} from "@/lib/types";
 import { THEME_STYLES } from "@/lib/theme";
-import { LogIn, Pin, Clock, Star } from "lucide-react";
+import { LogIn, Pin, Clock, Star, Loader2, Upload, UserCheck } from "lucide-react";
 
 interface RecentNotesProps {
   notes: NoteItem[];
@@ -12,8 +18,9 @@ interface RecentNotesProps {
   onSelectNote: (note: NoteItem) => void;
   onSeeAllClick?: () => void;
   onLoginClick?: () => void;
-  onTogglePin?: (note: NoteItem) => void;
-  onToggleFavorite?: (note: NoteItem) => void;
+  onTogglePin?: (note: NoteItem) => Promise<void> | void;
+  onToggleFavorite?: (note: NoteItem) => Promise<void> | void;
+  onImportNotes?: (importedNotes: NoteItem[], options?: { isSharedSingle?: boolean }) => Promise<void> | void;
 }
 
 export const RecentNotes: React.FC<RecentNotesProps> = ({
@@ -25,12 +32,54 @@ export const RecentNotes: React.FC<RecentNotesProps> = ({
   onLoginClick,
   onTogglePin,
   onToggleFavorite,
+  onImportNotes,
 }) => {
   const [statusFilter, setStatusFilter] = useState<"all" | "favorite" | "draft" | "archived">("all");
   const [activeFilter, setActiveFilter] = useState<{
     type: "all" | "speaker" | "tag";
     value: string;
   }>({ type: "all", value: "" });
+  const [pendingActionKey, setPendingActionKey] = useState<string | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importNotice, setImportNotice] = useState("");
+  const importInputRef = useRef<HTMLInputElement>(null);
+
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !onImportNotes) return;
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      setIsImporting(true);
+      try {
+        const text = event.target?.result as string;
+        const { notes: validNotes, isSharedSingle } = parseImportedNotesJson(text);
+        await onImportNotes(validNotes, { isSharedSingle });
+        setImportNotice(
+          isSharedSingle
+            ? `✅ "${validNotes[0].title}" berhasil diimpor${validNotes[0].created_by ? ` (by ${validNotes[0].created_by})` : ""}!`
+            : `✅ ${validNotes.length} catatan berhasil diimpor!`
+        );
+        setTimeout(() => setImportNotice(""), 4000);
+      } catch (err: any) {
+        setImportNotice(`❌ ${err?.message || "Gagal membaca file JSON"}`);
+        setTimeout(() => setImportNotice(""), 4000);
+      } finally {
+        setIsImporting(false);
+        if (importInputRef.current) importInputRef.current.value = "";
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const runCardAction = async (key: string, fn: () => Promise<void> | void) => {
+    if (pendingActionKey) return;
+    setPendingActionKey(key);
+    try {
+      await fn();
+    } finally {
+      setPendingActionKey(null);
+    }
+  };
 
   // Ekstrak pembicara dan tag unik secara dinamis
   const speakers = Array.from(
@@ -92,15 +141,53 @@ export const RecentNotes: React.FC<RecentNotesProps> = ({
       {/* Section Header */}
       <div className="flex items-center justify-between mb-3.5">
         <h2 className={`text-base font-bold ${sectionTitleClasses}`}>Recent notes</h2>
-        {onSeeAllClick && notes.length > 0 && (
-          <button
-            onClick={onSeeAllClick}
-            className={`text-xs font-semibold transition ${styles.accentTextHover}`}
-          >
-            See all
-          </button>
-        )}
+        <div className="flex items-center gap-2.5">
+          {isLoggedIn && onImportNotes && (
+            <>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportFile}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={isImporting}
+                onClick={() => importInputRef.current?.click()}
+                className={`text-xs font-semibold flex items-center gap-1 px-2.5 py-1 rounded-full border transition active:scale-95 disabled:opacity-60 ${styles.badgeBg}`}
+                title="Import Catatan (.json) dari user lain"
+              >
+                {isImporting ? (
+                  <>
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span>Mengimpor...</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-3 h-3" />
+                    <span>Import</span>
+                  </>
+                )}
+              </button>
+            </>
+          )}
+          {onSeeAllClick && notes.length > 0 && (
+            <button
+              onClick={onSeeAllClick}
+              className={`text-xs font-semibold transition ${styles.accentTextHover}`}
+            >
+              See all
+            </button>
+          )}
+        </div>
       </div>
+
+      {importNotice && (
+        <div className={`mb-3 px-3 py-2 rounded-xl border text-xs font-semibold animate-in fade-in ${styles.badgeBg}`}>
+          {importNotice}
+        </div>
+      )}
 
       {/* Filter Chips Bar (Semua, Status, Pembicara, Tag) */}
       {notes.length > 0 && (
@@ -346,6 +433,12 @@ export const RecentNotes: React.FC<RecentNotesProps> = ({
                     <span className={`inline-block border text-[10px] font-semibold px-2 py-0.5 rounded-full ${styles.badgeBg}`}>
                       ⏱️ {readingStats.minutes} mnt
                     </span>
+                    {note.created_by && (
+                      <span className={`inline-flex items-center gap-1 border text-[10px] font-semibold px-2 py-0.5 rounded-full ${styles.badgeAltBg}`}>
+                        <UserCheck className="w-2.5 h-2.5" />
+                        <span>by {note.created_by}</span>
+                      </span>
+                    )}
                     {note.tags && note.tags.length > 0 && (
                       <span className={`text-[10px] font-medium truncate ${styles.accentText}`}>
                         #{note.tags[0]}
@@ -360,32 +453,42 @@ export const RecentNotes: React.FC<RecentNotesProps> = ({
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        onToggleFavorite(note);
+                        runCardAction(`${note.id}:fav`, () => onToggleFavorite(note));
                       }}
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center transition active:scale-90 ${
+                      disabled={pendingActionKey !== null}
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center transition active:scale-90 disabled:opacity-60 ${
                         note.is_favorite
                           ? "text-amber-500 bg-amber-100 hover:bg-amber-200"
                           : "opacity-40 group-hover:opacity-100 hover:bg-black/5"
                       }`}
                       title={note.is_favorite ? "Hapus dari Favorit" : "Simpan ke Favorit (⭐)"}
                     >
-                      <Star className={`w-3.5 h-3.5 ${note.is_favorite ? "fill-amber-400 text-amber-500" : ""}`} />
+                      {pendingActionKey === `${note.id}:fav` ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Star className={`w-3.5 h-3.5 ${note.is_favorite ? "fill-amber-400 text-amber-500" : ""}`} />
+                      )}
                     </button>
                   )}
                   {onTogglePin && (
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        onTogglePin(note);
+                        runCardAction(`${note.id}:pin`, () => onTogglePin(note));
                       }}
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center transition active:scale-90 ${
+                      disabled={pendingActionKey !== null}
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center transition active:scale-90 disabled:opacity-60 ${
                         note.is_pinned
                           ? "text-amber-600 bg-amber-100 hover:bg-amber-200"
                           : "opacity-40 group-hover:opacity-100 hover:bg-black/5"
                       }`}
                       title={note.is_pinned ? "Lepas Sematan (Unpin)" : "Sematkan Catatan (Pin)"}
                     >
-                      <Pin className={`w-3.5 h-3.5 ${note.is_pinned ? "fill-amber-500" : ""}`} />
+                      {pendingActionKey === `${note.id}:pin` ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Pin className={`w-3.5 h-3.5 ${note.is_pinned ? "fill-amber-500" : ""}`} />
+                      )}
                     </button>
                   )}
                 </div>

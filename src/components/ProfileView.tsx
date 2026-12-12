@@ -14,8 +14,9 @@ import {
   Sparkles,
   Trash2,
   RotateCcw,
+  Loader2,
 } from "lucide-react";
-import { UserProfile, NoteItem, AppTheme } from "@/lib/types";
+import { UserProfile, NoteItem, AppTheme, parseImportedNotesJson } from "@/lib/types";
 import { THEME_STYLES } from "@/lib/theme";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
@@ -28,12 +29,12 @@ interface ProfileViewProps {
   initialAuthError?: string | null;
   onClearInitialAuthError?: () => void;
   onPasswordRecoveryComplete?: () => void;
-  onUserChange: (user: UserProfile) => void;
-  onLogout: () => void;
-  onImportNotes?: (importedNotes: NoteItem[]) => void;
-  onRestoreNote?: (id: string) => void;
-  onPermanentDeleteNote?: (id: string) => void;
-  onEmptyTrash?: () => void;
+  onUserChange: (user: UserProfile) => Promise<void> | void;
+  onLogout: () => Promise<void> | void;
+  onImportNotes?: (importedNotes: NoteItem[], options?: { isSharedSingle?: boolean }) => Promise<void> | void;
+  onRestoreNote?: (id: string) => Promise<void> | void;
+  onPermanentDeleteNote?: (id: string) => Promise<void> | void;
+  onEmptyTrash?: () => Promise<void> | void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -83,6 +84,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [nameSaveSuccess, setNameSaveSuccess] = useState(false);
   const [nameSaving, setNameSaving] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [avatarSaving, setAvatarSaving] = useState<string | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [trashActionKey, setTrashActionKey] = useState<string | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const AVAILABLE_EMOJIS = [
     "🤲", "👳‍♂️", "🧕", "📖", "🌙", "🕌", "🌿", "⭐", 
@@ -91,15 +96,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   ];
 
   const handleSelectAvatar = async (emoji: string) => {
-    const updated = { ...user, avatar: emoji };
-    if (typeof window !== "undefined") {
-      localStorage.setItem("qk_saved_avatar", emoji);
-      if (user.id) {
-        localStorage.setItem(`qk_user_avatar_${user.id}`, emoji);
+    if (avatarSaving) return;
+    setAvatarSaving(emoji);
+    try {
+      const updated = { ...user, avatar: emoji };
+      if (typeof window !== "undefined") {
+        localStorage.setItem("qk_saved_avatar", emoji);
+        if (user.id) {
+          localStorage.setItem(`qk_user_avatar_${user.id}`, emoji);
+        }
       }
+      await onUserChange(updated);
+      setShowEmojiPicker(false);
+    } finally {
+      setAvatarSaving(null);
     }
-    await onUserChange(updated);
-    setShowEmojiPicker(false);
   };
 
   // --- HANDLE AUTH (SIGNUP / LOGIN / FORGOT PASSWORD) ---
@@ -304,31 +315,38 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
     const reader = new FileReader();
     reader.onload = async (event) => {
+      setIsImporting(true);
       try {
         const text = event.target?.result as string;
-        const parsed = JSON.parse(text);
-        if (!Array.isArray(parsed)) {
-          throw new Error("Invalid backup file format.");
-        }
-        const validNotes: NoteItem[] = parsed.filter(
-          (item: any) => item && item.id && item.title
-        );
-        if (validNotes.length === 0) {
-          throw new Error("No valid notes found in this file.");
-        }
+        const { notes: validNotes, isSharedSingle } = parseImportedNotesJson(text);
         if (onImportNotes) {
-          onImportNotes(validNotes);
+          await onImportNotes(validNotes, { isSharedSingle });
         }
-        setImportMessage(`✅ Successfully imported ${validNotes.length} notes!`);
+        setImportMessage(
+          isSharedSingle
+            ? `✅ Catatan "${validNotes[0].title}" berhasil diimpor${validNotes[0].created_by ? ` (by ${validNotes[0].created_by})` : ""}!`
+            : `✅ Successfully imported ${validNotes.length} notes!`
+        );
         setTimeout(() => setImportMessage(""), 4000);
       } catch (err: any) {
         setImportMessage(`❌ ${err.message || "Failed to read backup file"}`);
         setTimeout(() => setImportMessage(""), 4500);
       } finally {
+        setIsImporting(false);
         if (fileInputRef.current) fileInputRef.current.value = "";
       }
     };
     reader.readAsText(file);
+  };
+
+  const runTrashAction = async (key: string, fn?: () => Promise<void> | void) => {
+    if (!fn || trashActionKey) return;
+    setTrashActionKey(key);
+    try {
+      await fn();
+    } finally {
+      setTrashActionKey(null);
+    }
   };
 
   const styles = THEME_STYLES[theme];
@@ -425,9 +443,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <button
                 type="submit"
                 disabled={recoveryLoading}
-                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition shadow-md disabled:opacity-50 ${styles.primaryBtn}`}
+                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition shadow-md disabled:opacity-50 flex items-center justify-center gap-1.5 ${styles.primaryBtn}`}
               >
-                {recoveryLoading ? "Updating..." : "Update Password"}
+                {recoveryLoading ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Updating...</span>
+                  </>
+                ) : (
+                  <span>Update Password</span>
+                )}
               </button>
             </div>
           </form>
@@ -580,7 +605,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               className={`w-full py-3 rounded-xl text-xs font-bold transition shadow-md disabled:opacity-50 mt-2 flex items-center justify-center gap-2 ${styles.primaryBtn}`}
             >
               {authLoading ? (
-                <span>Processing...</span>
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Processing...</span>
+                </>
               ) : authMode === "signup" ? (
                 <span>Create Account</span>
               ) : authMode === "forgot" ? (
@@ -661,14 +689,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <button
                       key={emoji}
                       type="button"
+                      disabled={avatarSaving !== null}
                       onClick={() => handleSelectAvatar(emoji)}
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center text-2xl transition hover:scale-110 active:scale-95 ${
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center text-2xl transition hover:scale-110 active:scale-95 disabled:opacity-60 ${
                         (user.avatar || "🤲") === emoji
                           ? `${styles.pillBadge} ring-2 ${theme === "kyutsii" ? "ring-pink-500" : theme === "sepia" ? "ring-[#8c5a2b]" : "ring-emerald-600"}`
                           : "bg-slate-50 hover:bg-slate-100"
                       }`}
                     >
-                      {emoji}
+                      {avatarSaving === emoji ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-emerald-700" />
+                      ) : (
+                        emoji
+                      )}
                     </button>
                   ))}
                 </div>
@@ -735,9 +768,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <button
                 type="submit"
                 disabled={nameSaving}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold transition ${styles.primaryBtn}`}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 disabled:opacity-60 ${styles.primaryBtn}`}
               >
-                {nameSaving ? "..." : "Save"}
+                {nameSaving ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
+                  <span>Save</span>
+                )}
               </button>
             </form>
             {nameSaveSuccess && (
@@ -773,11 +813,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
             <button
               type="button"
+              disabled={isImporting}
               onClick={() => fileInputRef.current?.click()}
-              className={`w-full py-3 px-4 rounded-2xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 transition active:scale-95 ${styles.hoverRow}`}
+              className={`w-full py-3 px-4 rounded-2xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 transition active:scale-95 disabled:opacity-60 ${styles.hoverRow}`}
             >
-              <Upload className={`w-4 h-4 ${styles.accentIcon}`} />
-              <span>Import Notes (Restore JSON)</span>
+              {isImporting ? (
+                <>
+                  <Loader2 className={`w-4 h-4 animate-spin ${styles.accentIcon}`} />
+                  <span>Importing notes...</span>
+                </>
+              ) : (
+                <>
+                  <Upload className={`w-4 h-4 ${styles.accentIcon}`} />
+                  <span>Import Notes / Shared Note (JSON)</span>
+                </>
+              )}
             </button>
 
             {/* Tong Sampah (Soft Delete Recovery) */}
@@ -819,22 +869,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             {onRestoreNote && (
                               <button
                                 type="button"
-                                onClick={() => onRestoreNote(tNote.id)}
-                                className={`px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 ${styles.primaryBtn}`}
+                                disabled={trashActionKey !== null}
+                                onClick={() => runTrashAction(`restore:${tNote.id}`, () => onRestoreNote(tNote.id))}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 disabled:opacity-60 ${styles.primaryBtn}`}
                                 title="Pulihkan Catatan"
                               >
-                                <RotateCcw className="w-3 h-3" />
-                                <span>Pulihkan</span>
+                                {trashActionKey === `restore:${tNote.id}` ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <RotateCcw className="w-3 h-3" />
+                                )}
+                                <span>{trashActionKey === `restore:${tNote.id}` ? "Memulihkan..." : "Pulihkan"}</span>
                               </button>
                             )}
                             {onPermanentDeleteNote && (
                               <button
                                 type="button"
-                                onClick={() => onPermanentDeleteNote(tNote.id)}
-                                className="p-1.5 rounded-lg bg-rose-100 text-rose-700 hover:bg-rose-200 transition"
+                                disabled={trashActionKey !== null}
+                                onClick={() => runTrashAction(`delete:${tNote.id}`, () => onPermanentDeleteNote(tNote.id))}
+                                className="p-1.5 rounded-lg bg-rose-100 text-rose-700 hover:bg-rose-200 transition disabled:opacity-60"
                                 title="Hapus Permanen"
                               >
-                                <Trash2 className="w-3 h-3" />
+                                {trashActionKey === `delete:${tNote.id}` ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3 h-3" />
+                                )}
                               </button>
                             )}
                           </div>
@@ -843,10 +903,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       {onEmptyTrash && trashedNotes.length > 1 && (
                         <button
                           type="button"
-                          onClick={onEmptyTrash}
-                          className="w-full py-1.5 rounded-xl text-[11px] font-semibold text-rose-600 hover:bg-rose-50 transition"
+                          disabled={trashActionKey !== null}
+                          onClick={() => runTrashAction("empty", onEmptyTrash)}
+                          className="w-full py-1.5 rounded-xl text-[11px] font-semibold text-rose-600 hover:bg-rose-50 transition flex items-center justify-center gap-1.5 disabled:opacity-60"
                         >
-                          Kosongkan Semua ({trashedNotes.length})
+                          {trashActionKey === "empty" ? (
+                            <>
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              <span>Mengosongkan...</span>
+                            </>
+                          ) : (
+                            <span>Kosongkan Semua ({trashedNotes.length})</span>
+                          )}
                         </button>
                       )}
                     </>
@@ -856,11 +924,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <button
-              onClick={onLogout}
-              className="w-full py-3 px-4 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center justify-center gap-2 transition"
+              disabled={isLoggingOut}
+              onClick={async () => {
+                if (isLoggingOut) return;
+                setIsLoggingOut(true);
+                try {
+                  await onLogout();
+                } finally {
+                  setIsLoggingOut(false);
+                }
+              }}
+              className="w-full py-3 px-4 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center justify-center gap-2 transition disabled:opacity-60"
             >
-              <LogOut className="w-4 h-4" />
-              <span>Sign Out</span>
+              {isLoggingOut ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Signing out...</span>
+                </>
+              ) : (
+                <>
+                  <LogOut className="w-4 h-4" />
+                  <span>Sign Out</span>
+                </>
+              )}
             </button>
           </div>
         </div>

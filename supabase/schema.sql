@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS public.notes (
   status TEXT DEFAULT 'Online',
   is_pinned BOOLEAN DEFAULT FALSE,
   is_favorite BOOLEAN DEFAULT FALSE,
+  created_by TEXT DEFAULT NULL,
   date TEXT,
   content TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -61,6 +62,7 @@ CREATE TABLE IF NOT EXISTS public.notes (
 -- Pastikan kolom baru notes ditambahkan jika tabel sudah ada sebelumnya:
 ALTER TABLE public.notes ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN DEFAULT FALSE;
 ALTER TABLE public.notes ADD COLUMN IF NOT EXISTS is_favorite BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.notes ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT NULL;
 
 ALTER TABLE public.notes ENABLE ROW LEVEL SECURITY;
 

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Play, ExternalLink, FilePlus2, X, Youtube, Plus, Trash2 } from "lucide-react";
+import { Play, ExternalLink, FilePlus2, X, Youtube, Plus, Loader2 } from "lucide-react";
 import {
   AppTheme,
   buildYouTubeUrlWithTimestamp,
@@ -300,29 +300,36 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
       <div className="px-5 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2.5">
         {channels.map((ch) => {
           const isActive = ch.id === activeChannel.id;
+          const canRemove = channels.length > 1 && ch.id !== DEFAULT_CHANNEL.id;
           return (
-            <div key={ch.id} className="inline-flex items-center shrink-0">
+            <div
+              key={ch.id}
+              className={`inline-flex items-center shrink-0 rounded-full text-[11px] font-semibold border transition ${
+                isActive ? `${styles.primaryBtn} border-transparent` : styles.surfaceMuted
+              }`}
+            >
               <button
                 type="button"
                 onClick={() => setActiveChannelId(ch.id)}
-                className={`px-2.5 py-1 text-[11px] font-semibold transition active:scale-95 flex items-center gap-1 ${
-                  channels.length > 1 && ch.id !== DEFAULT_CHANNEL.id
-                    ? "rounded-l-full"
-                    : "rounded-full"
-                } ${isActive ? styles.primaryBtn : `${styles.surfaceMuted} border`}`}
+                className={`py-1 flex items-center transition active:scale-95 ${
+                  canRemove ? "pl-2.5 pr-1" : "px-2.5"
+                }`}
               >
                 <span className="max-w-[140px] truncate">{ch.name}</span>
               </button>
-              {channels.length > 1 && ch.id !== DEFAULT_CHANNEL.id && (
+              {canRemove && (
                 <button
                   type="button"
                   onClick={() => handleRemoveChannel(ch.id)}
-                  className={`px-1.5 py-1 rounded-r-full text-[11px] border-l border-black/10 transition ${
-                    isActive ? styles.primaryBtn : `${styles.surfaceMuted} border border-l-0`
+                  className={`mr-1 w-4 h-4 rounded-full inline-flex items-center justify-center transition active:scale-90 ${
+                    isActive
+                      ? "hover:bg-white/20 opacity-80 hover:opacity-100"
+                      : "hover:bg-rose-500/15 hover:text-rose-600 opacity-55 hover:opacity-100"
                   }`}
                   title={`Hapus ${ch.name}`}
+                  aria-label={`Hapus ${ch.name}`}
                 >
-                  <Trash2 className="w-2.5 h-2.5" />
+                  <X className="w-2.5 h-2.5" />
                 </button>
               )}
             </div>
@@ -370,9 +377,16 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
                 type="button"
                 onClick={handleAddChannel}
                 disabled={addingChannel}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition disabled:opacity-50 ${styles.primaryBtn}`}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition disabled:opacity-50 flex items-center gap-1 ${styles.primaryBtn}`}
               >
-                {addingChannel ? "..." : "Tambah"}
+                {addingChannel ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Mencari...</span>
+                  </>
+                ) : (
+                  <span>Tambah</span>
+                )}
               </button>
             </div>
             {channelError && (

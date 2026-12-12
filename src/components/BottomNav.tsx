@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Plus } from "lucide-react";
+import { Plus, Mic } from "lucide-react";
 import { AppTheme } from "@/lib/types";
 
 export type NavTab = "home" | "study" | "search" | "profile";
@@ -12,6 +12,7 @@ interface BottomNavProps {
   isLoggedIn?: boolean;
   onTabChange: (tab: NavTab) => void;
   onNewNoteClick: () => void;
+  onVoiceNoteClick?: () => void;
   showFab?: boolean;
 }
 
@@ -21,6 +22,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   isLoggedIn = false,
   onTabChange,
   onNewNoteClick,
+  onVoiceNoteClick,
   showFab = true,
 }) => {
   // Tombol + TIDAK BOLEH tampil jika:
@@ -52,21 +54,39 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 
   return (
     <>
-      {/* Floating Action Button (+) */}
+      {/* Floating Action Buttons (Mic + Plus) */}
       {canShowFab && (
-        <button
-          onClick={onNewNoteClick}
-          className={`fixed bottom-20 right-6 z-40 w-14 h-14 rounded-full text-white flex items-center justify-center text-3xl shadow-xl hover:scale-105 active:scale-95 transition-all ${
-            theme === "kyutsii"
-              ? "bg-[#ec4899] shadow-pink-500/25"
-              : theme === "sepia"
-              ? "bg-[#8c5a2b] shadow-amber-900/25"
-              : "bg-[#134e43] shadow-emerald-950/20"
-          }`}
-          title="Buat Catatan Baru"
-        >
-          <Plus className="w-7 h-7 stroke-[2.5]" />
-        </button>
+        <>
+          {onVoiceNoteClick && (
+            <button
+              onClick={onVoiceNoteClick}
+              className={`fixed bottom-[84px] right-[88px] z-40 w-12 h-12 rounded-full text-white flex items-center justify-center shadow-lg hover:scale-105 active:scale-95 transition-all ${
+                theme === "kyutsii"
+                  ? "bg-[#db2777] shadow-pink-500/25"
+                  : theme === "sepia"
+                  ? "bg-[#a16c37] shadow-amber-900/25"
+                  : "bg-[#0f6b5b] shadow-emerald-950/20"
+              }`}
+              title="Catat Poin Penting via Suara (Gratis)"
+              aria-label="Catat via Suara"
+            >
+              <Mic className="w-5 h-5" />
+            </button>
+          )}
+          <button
+            onClick={onNewNoteClick}
+            className={`fixed bottom-20 right-6 z-40 w-14 h-14 rounded-full text-white flex items-center justify-center text-3xl shadow-xl hover:scale-105 active:scale-95 transition-all ${
+              theme === "kyutsii"
+                ? "bg-[#ec4899] shadow-pink-500/25"
+                : theme === "sepia"
+                ? "bg-[#8c5a2b] shadow-amber-900/25"
+                : "bg-[#134e43] shadow-emerald-950/20"
+            }`}
+            title="Buat Catatan Baru"
+          >
+            <Plus className="w-7 h-7 stroke-[2.5]" />
+          </button>
+        </>
       )}
 
       {/* Bottom Bar */}

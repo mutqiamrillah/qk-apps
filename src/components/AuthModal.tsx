@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { X, Lock, Mail, User, AlertCircle, CheckCircle2 } from "lucide-react";
+import { X, Lock, Mail, User, AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { UserProfile } from "@/lib/types";
 
@@ -189,13 +189,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 rounded-xl bg-[#134e43] hover:bg-[#0e3b33] text-white text-xs font-bold transition shadow-md disabled:opacity-50 mt-2"
+            className="w-full py-2.5 rounded-xl bg-[#134e43] hover:bg-[#0e3b33] text-white text-xs font-bold transition shadow-md disabled:opacity-50 mt-2 flex items-center justify-center gap-1.5"
           >
-            {loading
-              ? "Memproses..."
-              : isSignUp
-              ? "Buat Akun Baru"
-              : "Masuk Sekarang"}
+            {loading ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Memproses...</span>
+              </>
+            ) : isSignUp ? (
+              "Buat Akun Baru"
+            ) : (
+              "Masuk Sekarang"
+            )}
           </button>
         </form>
 

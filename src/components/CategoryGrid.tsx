@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Plus, Trash2, Clock } from "lucide-react";
+import { Plus, Trash2, Clock, Loader2, UserCheck } from "lucide-react";
 import { CategoryItem, NoteItem, AppTheme, formatFullDateTime, calculateReadingStats } from "@/lib/types";
 import { THEME_STYLES } from "@/lib/theme";
 
@@ -10,8 +10,8 @@ interface CategoryGridProps {
   theme?: AppTheme;
   selectedCategoryId: string;
   onSelectCategory: (categoryId: string) => void;
-  onAddCategory: (categoryName: string, categoryIcon?: string) => void;
-  onDeleteCategory?: (categoryId: string) => void;
+  onAddCategory: (categoryName: string, categoryIcon?: string) => Promise<void> | void;
+  onDeleteCategory?: (categoryId: string) => Promise<void> | void;
   notes: NoteItem[];
   onSelectNote: (note: NoteItem) => void;
 }
@@ -36,6 +36,8 @@ export const CategoryGrid: React.FC<CategoryGridProps> = ({
   const [newCatName, setNewCatName] = useState("");
   const [newCatIcon, setNewCatIcon] = useState("📌");
   const [categoryToDelete, setCategoryToDelete] = useState<CategoryItem | null>(null);
+  const [isAdding, setIsAdding] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const titleTextClasses = {
     light: "text-slate-900",
@@ -51,21 +53,33 @@ export const CategoryGrid: React.FC<CategoryGridProps> = ({
     kyutsii: "bg-[#fff9fb] border-[#fbcfe8] shadow-sm hover:border-pink-400 text-[#4a152b]",
   }[theme];
 
-  const handleAddSubmit = (e: React.FormEvent) => {
+  const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newCatName.trim()) {
-      onAddCategory(newCatName.trim(), newCatIcon.trim() || "📌");
+    if (!newCatName.trim() || isAdding) return;
+    setIsAdding(true);
+    try {
+      await onAddCategory(newCatName.trim(), newCatIcon.trim() || "📌");
       setNewCatName("");
       setNewCatIcon("📌");
       setShowAddModal(false);
+    } finally {
+      setIsAdding(false);
     }
   };
 
-  const confirmDeleteCategory = () => {
+  const confirmDeleteCategory = async () => {
+    if (isDeleting) return;
     if (categoryToDelete && onDeleteCategory) {
-      onDeleteCategory(categoryToDelete.id);
+      setIsDeleting(true);
+      try {
+        await onDeleteCategory(categoryToDelete.id);
+        setCategoryToDelete(null);
+      } finally {
+        setIsDeleting(false);
+      }
+    } else {
+      setCategoryToDelete(null);
     }
-    setCategoryToDelete(null);
   };
 
   const filteredNotes = (
@@ -254,6 +268,12 @@ export const CategoryGrid: React.FC<CategoryGridProps> = ({
                       <span className={`inline-block border text-[10px] font-semibold px-2 py-0.5 rounded-full ${styles.badgeBg}`}>
                         ⏱️ {readingStats.minutes} mnt
                       </span>
+                      {note.created_by && (
+                        <span className={`inline-flex items-center gap-1 border text-[10px] font-semibold px-2 py-0.5 rounded-full ${styles.badgeAltBg}`}>
+                          <UserCheck className="w-2.5 h-2.5" />
+                          <span>by {note.created_by}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -332,17 +352,25 @@ export const CategoryGrid: React.FC<CategoryGridProps> = ({
               <div className="flex gap-2 justify-end pt-2">
                 <button
                   type="button"
+                  disabled={isAdding}
                   onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold opacity-75 hover:opacity-100 hover:bg-black/5 transition"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold opacity-75 hover:opacity-100 hover:bg-black/5 transition disabled:opacity-40"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  disabled={!newCatName.trim()}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50 transition ${styles.primaryBtn}`}
+                  disabled={!newCatName.trim() || isAdding}
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50 transition flex items-center gap-1.5 ${styles.primaryBtn}`}
                 >
-                  Simpan
+                  {isAdding ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Menyimpan...</span>
+                    </>
+                  ) : (
+                    <span>Simpan</span>
+                  )}
                 </button>
               </div>
             </form>
@@ -369,17 +397,26 @@ export const CategoryGrid: React.FC<CategoryGridProps> = ({
             <div className="flex gap-2.5 justify-end">
               <button
                 type="button"
+                disabled={isDeleting}
                 onClick={() => setCategoryToDelete(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold opacity-75 hover:opacity-100 hover:bg-black/5 transition"
+                className="px-4 py-2 rounded-xl text-xs font-semibold opacity-75 hover:opacity-100 hover:bg-black/5 transition disabled:opacity-40"
               >
                 Batal
               </button>
               <button
                 type="button"
+                disabled={isDeleting}
                 onClick={confirmDeleteCategory}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition shadow-sm active:scale-95"
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition shadow-sm active:scale-95 flex items-center gap-1.5 disabled:opacity-60"
               >
-                Hapus Kategori
+                {isDeleting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Menghapus...</span>
+                  </>
+                ) : (
+                  <span>Hapus Kategori</span>
+                )}
               </button>
             </div>
           </div>

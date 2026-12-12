@@ -222,8 +222,93 @@ export interface NoteItem {
   date: string;
   content: string;
   user_id?: string;
+  created_by?: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface SharedNoteExportPayload {
+  format: "qk-note-v1";
+  exported_at: string;
+  note: NoteItem;
+}
+
+export function exportSingleNoteAsJson(note: NoteItem, exporterName?: string): void {
+  if (typeof window === "undefined") return;
+  const createdBy = note.created_by?.trim() || exporterName?.trim() || "QK";
+  const payload: SharedNoteExportPayload = {
+    format: "qk-note-v1",
+    exported_at: new Date().toISOString(),
+    note: {
+      id: note.id,
+      title: note.title,
+      category: note.category,
+      speaker: note.speaker,
+      source: note.source,
+      episode_no: note.episode_no,
+      tags: Array.isArray(note.tags) ? note.tags : [],
+      status: note.status === "Trashed" ? "Online" : note.status,
+      date: note.date,
+      content: note.content,
+      created_by: createdBy,
+      created_at: note.created_at,
+      updated_at: note.updated_at,
+    },
+  };
+
+  const slug = (note.title || "catatan")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: "application/json;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `qk-note-${slug || "shared"}.json`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+export function parseImportedNotesJson(rawText: string): {
+  notes: NoteItem[];
+  isSharedSingle: boolean;
+} {
+  const parsed = JSON.parse(rawText);
+
+  if (Array.isArray(parsed)) {
+    const validNotes = parsed.filter(
+      (item: any): item is NoteItem => Boolean(item && item.id && item.title)
+    );
+    if (validNotes.length === 0) {
+      throw new Error("Tidak ada catatan valid di dalam file ini.");
+    }
+    return { notes: validNotes, isSharedSingle: false };
+  }
+
+  if (parsed && typeof parsed === "object") {
+    const candidate = parsed.note && typeof parsed.note === "object" ? parsed.note : parsed;
+    if (candidate && typeof candidate.title === "string" && typeof candidate.content === "string") {
+      return {
+        notes: [
+          {
+            ...candidate,
+            id: candidate.id || `note-${Date.now()}`,
+            tags: Array.isArray(candidate.tags) ? candidate.tags : [],
+            status: candidate.status || "Online",
+          } as NoteItem,
+        ],
+        isSharedSingle: true,
+      };
+    }
+  }
+
+  throw new Error("Format file JSON catatan tidak dikenali.");
 }
 
 export interface CategoryItem {

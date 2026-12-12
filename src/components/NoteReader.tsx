@@ -19,28 +19,39 @@ import {
   Archive,
   ArchiveRestore,
   RotateCcw,
+  Loader2,
+  Download,
+  UserCheck,
 } from "lucide-react";
-import { NoteItem, AppTheme, formatFullDateTime, calculateReadingStats } from "@/lib/types";
+import {
+  NoteItem,
+  AppTheme,
+  formatFullDateTime,
+  calculateReadingStats,
+  exportSingleNoteAsJson,
+} from "@/lib/types";
 import { THEME_STYLES } from "@/lib/theme";
 import { NoteContentRenderer } from "./NoteContentRenderer";
 
 interface NoteReaderProps {
   note: NoteItem;
   theme?: AppTheme;
+  currentUserName?: string;
   onThemeChange?: (theme: AppTheme) => void;
   onBack: () => void;
-  onDelete: (id: string) => void;
-  onRestore?: (id: string) => void;
+  onDelete: (id: string) => Promise<void> | void;
+  onRestore?: (id: string) => Promise<void> | void;
   onEdit: (note: NoteItem) => void;
-  onTogglePin?: (note: NoteItem) => void;
-  onToggleFavorite?: (note: NoteItem) => void;
-  onToggleArchive?: (note: NoteItem) => void;
+  onTogglePin?: (note: NoteItem) => Promise<void> | void;
+  onToggleFavorite?: (note: NoteItem) => Promise<void> | void;
+  onToggleArchive?: (note: NoteItem) => Promise<void> | void;
   onOpenShare?: (note: NoteItem) => void;
 }
 
 export const NoteReader: React.FC<NoteReaderProps> = ({
   note,
   theme = "light",
+  currentUserName,
   onThemeChange,
   onBack,
   onDelete,
@@ -57,7 +68,29 @@ export const NoteReader: React.FC<NoteReaderProps> = ({
   const styles = THEME_STYLES[readingTheme];
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"favorite" | "pin" | "archive" | "restore" | null>(null);
   const [copiedWa, setCopiedWa] = useState(false);
+  const [exportedJson, setExportedJson] = useState(false);
+
+  const handleExportNoteJson = () => {
+    exportSingleNoteAsJson(note, currentUserName);
+    setExportedJson(true);
+    setTimeout(() => setExportedJson(false), 2200);
+  };
+
+  const runAction = async (
+    action: "favorite" | "pin" | "archive" | "restore",
+    fn?: () => Promise<void> | void
+  ) => {
+    if (!fn || pendingAction) return;
+    setPendingAction(action);
+    try {
+      await fn();
+    } finally {
+      setPendingAction(null);
+    }
+  };
 
   // Kalkulasi statistik waktu baca & kata
   const readingStats = useMemo(() => {
@@ -178,45 +211,58 @@ export const NoteReader: React.FC<NoteReaderProps> = ({
           {/* Favorite Star Button */}
           {onToggleFavorite && (
             <button
-              onClick={() => onToggleFavorite(note)}
-              className={`w-9 h-9 rounded-xl flex items-center justify-center transition active:scale-95 ${
+              onClick={() => runAction("favorite", () => onToggleFavorite(note))}
+              disabled={pendingAction !== null}
+              className={`w-9 h-9 rounded-xl flex items-center justify-center transition active:scale-95 disabled:opacity-60 ${
                 note.is_favorite
                   ? "bg-amber-100 text-amber-600 border border-amber-300 shadow-sm"
                   : "bg-black/5 hover:bg-black/10 text-slate-600"
               }`}
               title={note.is_favorite ? "Hapus dari Favorit" : "Simpan ke Catatan Favorit (⭐)"}
             >
-              <Star className={`w-4 h-4 ${note.is_favorite ? "fill-amber-500 text-amber-500" : ""}`} />
+              {pendingAction === "favorite" ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Star className={`w-4 h-4 ${note.is_favorite ? "fill-amber-500 text-amber-500" : ""}`} />
+              )}
             </button>
           )}
 
           {/* Pin Button */}
           {onTogglePin && (
             <button
-              onClick={() => onTogglePin(note)}
-              className={`w-9 h-9 rounded-xl flex items-center justify-center transition ${
+              onClick={() => runAction("pin", () => onTogglePin(note))}
+              disabled={pendingAction !== null}
+              className={`w-9 h-9 rounded-xl flex items-center justify-center transition disabled:opacity-60 ${
                 note.is_pinned
                   ? "bg-amber-100 text-amber-800"
                   : "bg-black/5 hover:bg-black/10 text-slate-600"
               }`}
               title={note.is_pinned ? "Lepas Sematan (Unpin)" : "Sematkan Catatan (Pin)"}
             >
-              <Pin className={`w-4 h-4 ${note.is_pinned ? "fill-amber-600" : ""}`} />
+              {pendingAction === "pin" ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Pin className={`w-4 h-4 ${note.is_pinned ? "fill-amber-600" : ""}`} />
+              )}
             </button>
           )}
 
           {/* Archive / Unarchive Button */}
           {onToggleArchive && note.status !== "Trashed" && (
             <button
-              onClick={() => onToggleArchive(note)}
-              className={`w-9 h-9 rounded-xl flex items-center justify-center transition active:scale-95 ${
+              onClick={() => runAction("archive", () => onToggleArchive(note))}
+              disabled={pendingAction !== null}
+              className={`w-9 h-9 rounded-xl flex items-center justify-center transition active:scale-95 disabled:opacity-60 ${
                 note.status === "Archived"
                   ? `${styles.badgeBg} border`
                   : "bg-black/5 hover:bg-black/10"
               }`}
               title={note.status === "Archived" ? "Keluarkan dari Arsip" : "Arsipkan Catatan"}
             >
-              {note.status === "Archived" ? (
+              {pendingAction === "archive" ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : note.status === "Archived" ? (
                 <ArchiveRestore className="w-4 h-4" />
               ) : (
                 <Archive className="w-4 h-4" />
@@ -227,14 +273,34 @@ export const NoteReader: React.FC<NoteReaderProps> = ({
           {/* Restore Button if Trashed */}
           {onRestore && note.status === "Trashed" && (
             <button
-              onClick={() => onRestore(note.id)}
-              className={`h-9 px-2.5 rounded-xl flex items-center gap-1 text-xs font-semibold transition active:scale-95 ${styles.primaryBtn}`}
+              onClick={() => runAction("restore", () => onRestore(note.id))}
+              disabled={pendingAction !== null}
+              className={`h-9 px-2.5 rounded-xl flex items-center gap-1 text-xs font-semibold transition active:scale-95 disabled:opacity-60 ${styles.primaryBtn}`}
               title="Pulihkan dari Tong Sampah"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Pulihkan</span>
+              {pendingAction === "restore" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5" />
+              )}
+              <span>{pendingAction === "restore" ? "Memulihkan..." : "Pulihkan"}</span>
             </button>
           )}
+
+          {/* Export Note (.json) Button */}
+          <button
+            onClick={handleExportNoteJson}
+            className={`w-9 h-9 rounded-xl flex items-center justify-center transition active:scale-95 ${
+              exportedJson ? styles.primaryBtn : "bg-black/5 hover:bg-black/10"
+            }`}
+            title="Export Catatan (.json) untuk dibagikan"
+          >
+            {exportedJson ? (
+              <Check className="w-4 h-4" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+          </button>
 
           {/* Share Faidah Button */}
           {onOpenShare && (
@@ -268,7 +334,7 @@ export const NoteReader: React.FC<NoteReaderProps> = ({
       </div>
 
       {/* Main Reader View */}
-      <div className="px-6 pt-5 flex-1 max-w-prose mx-auto w-full">
+      <div className="px-6 pt-5 flex-1 max-w-prose mx-auto w-full select-text">
         {/* Title */}
         <h1 className={`text-2xl font-extrabold tracking-tight leading-snug ${
           readingTheme === "dark"
@@ -295,7 +361,7 @@ export const NoteReader: React.FC<NoteReaderProps> = ({
           </div>
         )}
 
-        {/* Timestamp with seconds precision & Reading Stats */}
+        {/* Timestamp with seconds precision, Reading Stats & Creator */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2.5 text-xs opacity-70 font-mono">
           {formatFullDateTime(note.date, note.created_at) && (
             <div className="flex items-center gap-1.5">
@@ -308,6 +374,12 @@ export const NoteReader: React.FC<NoteReaderProps> = ({
             <span>·</span>
             <span>{readingStats.words} kata</span>
           </div>
+          {note.created_by && (
+            <div className="flex items-center gap-1 font-sans font-semibold">
+              <UserCheck className={`w-3.5 h-3.5 shrink-0 ${styles.accentIcon}`} />
+              <span>Created by {note.created_by}</span>
+            </div>
+          )}
         </div>
 
         {/* Meta pill dropdown */}
@@ -473,20 +545,35 @@ export const NoteReader: React.FC<NoteReaderProps> = ({
             <div className="flex gap-2 justify-end">
               <button
                 type="button"
+                disabled={isDeleting}
                 onClick={() => setConfirmDelete(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold opacity-75 hover:opacity-100 hover:bg-black/5 transition"
+                className="px-4 py-2 rounded-xl text-xs font-semibold opacity-75 hover:opacity-100 hover:bg-black/5 transition disabled:opacity-40"
               >
                 Batal
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  onDelete(note.id);
-                  setConfirmDelete(false);
+                disabled={isDeleting}
+                onClick={async () => {
+                  if (isDeleting) return;
+                  setIsDeleting(true);
+                  try {
+                    await onDelete(note.id);
+                    setConfirmDelete(false);
+                  } finally {
+                    setIsDeleting(false);
+                  }
                 }}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 transition"
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 transition flex items-center gap-1.5 disabled:opacity-60"
               >
-                {note.status === "Trashed" ? "Hapus Permanen" : "Buang ke Sampah"}
+                {isDeleting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Menghapus...</span>
+                  </>
+                ) : (
+                  <span>{note.status === "Trashed" ? "Hapus Permanen" : "Buang ke Sampah"}</span>
+                )}
               </button>
             </div>
           </div>

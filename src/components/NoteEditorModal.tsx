@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { X, Save, Sparkles, Link2, Eye, PenLine, BookOpen, Clock3, ChevronDown, ChevronUp } from "lucide-react";
+import { X, Save, Sparkles, Link2, Eye, PenLine, BookOpen, Clock3, ChevronDown, ChevronUp, Loader2, Mic } from "lucide-react";
+import { VoiceRecorderPanel } from "./VoiceRecorderPanel";
 import {
   CategoryItem,
   NoteItem,
@@ -37,8 +38,9 @@ interface NoteEditorModalProps {
   } | null;
   categories: CategoryItem[];
   theme?: AppTheme;
+  autoStartVoice?: boolean;
   onClose: () => void;
-  onSave: (note: NoteItem) => void;
+  onSave: (note: NoteItem) => Promise<void> | void;
 }
 
 export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
@@ -47,6 +49,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   initialDraft = null,
   categories,
   theme = "light",
+  autoStartVoice = false,
   onClose,
   onSave,
 }) => {
@@ -58,6 +61,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const [tagsStr, setTagsStr] = useState("");
   const [content, setContent] = useState("");
   const [status, setStatus] = useState<"Online" | "Draft" | "Archived">("Online");
+  const [isSaving, setIsSaving] = useState(false);
 
   // Inline hyperlink insertion state
   const [showLinkForm, setShowLinkForm] = useState(false);
@@ -68,6 +72,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
   // Editor Tab: Write vs Preview
   const [editorTab, setEditorTab] = useState<"write" | "preview">("write");
+  const [showVoicePanel, setShowVoicePanel] = useState(false);
 
   // Quran Ayat Picker state (+ Cari Ayat via EQuran.id API v2)
   const [showQuranPicker, setShowQuranPicker] = useState(false);
@@ -274,7 +279,8 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     setIsEditingTimestamp(false);
     setShowQuranPicker(false);
     setQuranError("");
-  }, [noteToEdit, initialDraft, isOpen]);
+    setShowVoicePanel(Boolean(isOpen && autoStartVoice));
+  }, [noteToEdit, initialDraft, isOpen, autoStartVoice]);
 
   // Listen to YouTube IFrame postMessage for live playback timestamp
   useEffect(() => {
@@ -556,66 +562,74 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     }, 10);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const tags = tagsStr
-      .split(",")
-      .map((t) => t.trim().replace(/^#/, ""))
-      .filter(Boolean);
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      const tags = tagsStr
+        .split(",")
+        .map((t) => t.trim().replace(/^#/, ""))
+        .filter(Boolean);
 
-    const parsedInputSeconds = parseTimestampToSeconds(timestampInput);
-    const resumeSeconds =
-      videoTimeSeconds > 0
-        ? videoTimeSeconds
-        : parsedInputSeconds !== null
-        ? parsedInputSeconds
-        : initialStartSeconds;
+      const parsedInputSeconds = parseTimestampToSeconds(timestampInput);
+      const resumeSeconds =
+        videoTimeSeconds > 0
+          ? videoTimeSeconds
+          : parsedInputSeconds !== null
+          ? parsedInputSeconds
+          : initialStartSeconds;
 
-    let finalSource = noteToEdit?.source;
-    let finalContent = content;
+      let finalSource = noteToEdit?.source;
+      let finalContent = content;
 
-    if (activeVideoId) {
-      const updatedVideoUrl = buildYouTubeUrlWithTimestamp(
-        activeVideoUrl || activeVideoId,
-        resumeSeconds
-      );
-      finalSource = updatedVideoUrl;
-      // Perbarui URL pada baris "Sumber Video: [judul](url)" agar selalu menyimpan menit terakhir ditonton
-      finalContent = content.replace(
-        /^(Sumber Video:\s*\[[^\]]+\]\()([^)\s]+)(\))/m,
-        (_, prefix, existingUrl, suffix) => {
-          const info = extractYouTubeInfo(existingUrl);
-          if (info && info.videoId === activeVideoId) {
-            return `${prefix}${updatedVideoUrl}${suffix}`;
+      if (activeVideoId) {
+        const updatedVideoUrl = buildYouTubeUrlWithTimestamp(
+          activeVideoUrl || activeVideoId,
+          resumeSeconds
+        );
+        finalSource = updatedVideoUrl;
+        // Perbarui URL pada baris "Sumber Video: [judul](url)" agar selalu menyimpan menit terakhir ditonton
+        finalContent = content.replace(
+          /^(Sumber Video:\s*\[[^\]]+\]\()([^)\s]+)(\))/m,
+          (_, prefix, existingUrl, suffix) => {
+            const info = extractYouTubeInfo(existingUrl);
+            if (info && info.videoId === activeVideoId) {
+              return `${prefix}${updatedVideoUrl}${suffix}`;
+            }
+            return `${prefix}${existingUrl}${suffix}`;
           }
-          return `${prefix}${existingUrl}${suffix}`;
-        }
-      );
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const updatedNote: NoteItem = {
+        id: noteToEdit ? noteToEdit.id : `note-${Date.now()}`,
+        title: title.trim() || "Untitled Note",
+        category,
+        speaker: speaker.trim() || undefined,
+        source: finalSource,
+        episode_no: episodeNo.trim() || undefined,
+        tags,
+        status,
+        is_pinned: noteToEdit?.is_pinned,
+        is_favorite: noteToEdit?.is_favorite,
+        created_by: noteToEdit?.created_by,
+        date: noteToEdit?.date || formatFullDateTime(undefined, nowIso),
+        content: finalContent,
+        created_at: noteToEdit?.created_at || nowIso,
+        updated_at: nowIso,
+      };
+
+      await onSave(updatedNote);
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("qk_editor_draft");
+      }
+      setSavedDraft(null);
+      onClose();
+    } finally {
+      setIsSaving(false);
     }
-
-    const nowIso = new Date().toISOString();
-    const updatedNote: NoteItem = {
-      id: noteToEdit ? noteToEdit.id : `note-${Date.now()}`,
-      title: title.trim() || "Untitled Note",
-      category,
-      speaker: speaker.trim() || undefined,
-      source: finalSource,
-      episode_no: episodeNo.trim() || undefined,
-      tags,
-      status,
-      date: noteToEdit?.date || formatFullDateTime(undefined, nowIso),
-      content: finalContent,
-      created_at: noteToEdit?.created_at || nowIso,
-      updated_at: nowIso,
-    };
-
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("qk_editor_draft");
-    }
-    setSavedDraft(null);
-
-    onSave(updatedNote);
-    onClose();
   };
 
   return (
@@ -653,7 +667,8 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full hover:bg-black/5 flex items-center justify-center opacity-70 shrink-0"
+            disabled={isSaving}
+            className="w-8 h-8 rounded-full hover:bg-black/5 flex items-center justify-center opacity-70 shrink-0 disabled:opacity-30"
           >
             <X className="w-5 h-5" />
           </button>
@@ -822,6 +837,21 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
             {/* Horizontal Scrollable Sleek Toolbar Strip */}
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1.5 px-2 bg-slate-50 border border-slate-200/80 rounded-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowVoicePanel((prev) => !prev);
+                  setShowQuranPicker(false);
+                  setShowLinkForm(false);
+                }}
+                className={`whitespace-nowrap px-2.5 py-1 text-xs font-bold rounded-lg border active:scale-95 transition shrink-0 flex items-center gap-1 ${
+                  showVoicePanel ? styles.primaryBtn : styles.badgeBg
+                }`}
+                title="Rekam Suara -> Poin Penting Otomatis"
+              >
+                <Mic className="w-3 h-3" />
+                <span>Suara</span>
+              </button>
               <button
                 type="button"
                 onClick={() => applyFormatting("Title")}
@@ -1055,6 +1085,32 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               </div>
             )}
 
+            {showVoicePanel && (
+              <VoiceRecorderPanel
+                theme={theme}
+                autoStart={autoStartVoice}
+                onInsertPoints={(formattedText, suggestedTitle) => {
+                  setEditorTab("write");
+                  const textarea = textareaRef.current;
+                  if (textarea) {
+                    const start = textarea.selectionStart ?? content.length;
+                    const end = textarea.selectionEnd ?? content.length;
+                    const prefix = start > 0 && !content.slice(0, start).endsWith("\n") ? "\n\n" : "";
+                    const suffix = end < content.length && !content.slice(end).startsWith("\n") ? "\n\n" : "";
+                    const nextContent =
+                      content.slice(0, start) + prefix + formattedText + suffix + content.slice(end);
+                    setContent(nextContent);
+                  } else {
+                    setContent((prev) => (prev.trim() ? `${prev.trim()}\n\n${formattedText}` : formattedText));
+                  }
+                  if (!title.trim() && suggestedTitle) {
+                    setTitle(suggestedTitle);
+                  }
+                }}
+                onClose={() => setShowVoicePanel(false)}
+              />
+            )}
+
             {showQuranPicker && (
               <div className={`p-3 rounded-xl border space-y-2.5 animate-in fade-in ${styles.badgeBg}`}>
                 <div className="flex items-center justify-between">
@@ -1248,10 +1304,20 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
             <button
               type="submit"
-              className={`px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shadow-md hover:scale-105 active:scale-95 transition ${styles.primaryBtn}`}
+              disabled={isSaving}
+              className={`px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shadow-md hover:scale-105 active:scale-95 transition disabled:opacity-60 disabled:pointer-events-none ${styles.primaryBtn}`}
             >
-              <Save className="w-4 h-4" />
-              <span>Simpan Catatan</span>
+              {isSaving ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Menyimpan...</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4" />
+                  <span>Simpan Catatan</span>
+                </>
+              )}
             </button>
           </div>
         </form>

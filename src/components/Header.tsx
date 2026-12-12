@@ -1,14 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
-import { LogOut, LogIn, Sun, Moon, BookOpen, Heart } from "lucide-react";
+import { LogOut, LogIn, Sun, Moon, BookOpen, Heart, Loader2 } from "lucide-react";
 import { UserProfile, AppTheme } from "@/lib/types";
 
 interface HeaderProps {
   user: UserProfile;
   theme?: AppTheme;
   onCycleTheme?: () => void;
-  onLogout: () => void;
+  onLogout: () => Promise<void> | void;
   onLoginClick?: () => void;
   onAvatarClick?: () => void;
   onOpenDailyWisdom?: () => void;
@@ -24,6 +24,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenDailyWisdom,
 }) => {
   const [showConfirmLogout, setShowConfirmLogout] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const headerContainerClasses = {
     light: "bg-white border-b border-slate-100",
@@ -184,20 +185,35 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="flex gap-2 justify-end">
               <button
                 type="button"
+                disabled={isLoggingOut}
                 onClick={() => setShowConfirmLogout(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold opacity-70 hover:opacity-100 hover:bg-black/5 transition"
+                className="px-4 py-2 rounded-xl text-xs font-semibold opacity-70 hover:opacity-100 hover:bg-black/5 transition disabled:opacity-40"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setShowConfirmLogout(false);
-                  onLogout();
+                disabled={isLoggingOut}
+                onClick={async () => {
+                  if (isLoggingOut) return;
+                  setIsLoggingOut(true);
+                  try {
+                    await onLogout();
+                    setShowConfirmLogout(false);
+                  } finally {
+                    setIsLoggingOut(false);
+                  }
                 }}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 transition"
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 transition flex items-center gap-1.5 disabled:opacity-60"
               >
-                Sign Out
+                {isLoggingOut ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Signing out...</span>
+                  </>
+                ) : (
+                  <span>Sign Out</span>
+                )}
               </button>
             </div>
           </div>
