@@ -175,7 +175,7 @@ export const NoteReader: React.FC<NoteReaderProps> = ({
   return (
     <div className={`min-h-screen flex flex-col pb-24 transition-colors duration-200 ${themeClasses}`}>
       {/* Top Bar */}
-      <div className={`sticky top-0 z-20 backdrop-blur-md px-4 py-3 flex items-center justify-between border-b ${headerBarClasses}`}>
+      <div className={`sticky top-0 z-20 backdrop-blur-md px-4 md:px-8 py-3 flex items-center justify-between border-b ${headerBarClasses}`}>
         <button
           onClick={onBack}
           className="w-9 h-9 rounded-full bg-black/5 hover:bg-black/10 flex items-center justify-center transition active:scale-95"
@@ -334,7 +334,7 @@ export const NoteReader: React.FC<NoteReaderProps> = ({
       </div>
 
       {/* Main Reader View */}
-      <div className="px-6 pt-5 flex-1 max-w-prose mx-auto w-full select-text">
+      <div className="px-6 md:px-8 pt-5 flex-1 max-w-prose md:max-w-2xl lg:max-w-3xl mx-auto w-full select-text">
         {/* Title */}
         <h1 className={`text-2xl font-extrabold tracking-tight leading-snug ${
           readingTheme === "dark"

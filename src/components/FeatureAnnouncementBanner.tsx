@@ -7,7 +7,7 @@ import { THEME_STYLES } from "@/lib/theme";
 import { toLocalDateString } from "@/lib/storage";
 
 const ANNOUNCEMENT_DATE = "2026-12-19";
-const ANNOUNCEMENT_STORAGE_KEY = "qk_feature_announcement_v2026_12_19";
+const ANNOUNCEMENT_STORAGE_KEY = "qk_feature_announcement_v2026_12_19_r2";
 
 interface AnnouncementState {
   dismissed: boolean;
@@ -72,6 +72,9 @@ export const FeatureAnnouncementBanner: React.FC<FeatureAnnouncementBannerProps>
             </div>
 
             <ul className="space-y-1 text-xs leading-relaxed opacity-85">
+              <li>
+                • <strong>Tampilan Responsif Desktop:</strong> Semua halaman, grid catatan, kategori, reader, modal, dan navigasi dock kini nyaman dipakai di layar tablet maupun desktop.
+              </li>
               <li>
                 • <strong>Auto-Save Real-Time:</strong> Menulis catatan baru maupun edit catatan kini otomatis tersimpan setelah jeda 1,5 detik lengkap dengan status tersimpan.
               </li>

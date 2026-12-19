@@ -23,14 +23,14 @@ body {
   line-height: 1.75;
 }
 
-/* Smooth mobile-friendly container */
+/* Responsive full-width app container for mobile & desktop */
 .mobile-frame {
-  max-width: 480px;
+  width: 100%;
+  max-width: 100%;
   margin: 0 auto;
   min-height: 100vh;
   position: relative;
   background-color: #ffffff;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.05);
 }
 
 /* Hide scrollbars for slick look */

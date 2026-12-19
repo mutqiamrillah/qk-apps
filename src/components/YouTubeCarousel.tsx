@@ -497,7 +497,7 @@ export const YouTubeCarousel: React.FC<YouTubeCarouselProps> = ({
       {/* Embedded YouTube Player Modal */}
       {activeVideo && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className={`w-full max-w-md rounded-3xl border p-4 shadow-2xl animate-in fade-in zoom-in-95 ${styles.modalBg}`}>
+          <div className={`w-full max-w-md md:max-w-2xl rounded-3xl border p-4 shadow-2xl animate-in fade-in zoom-in-95 ${styles.modalBg}`}>
             <div className="flex items-start justify-between gap-2 mb-3">
               <div className="min-w-0">
                 <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border mb-1 ${styles.badgeBg}`}>

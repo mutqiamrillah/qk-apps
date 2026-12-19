@@ -837,7 +837,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className={`rounded-t-3xl sm:rounded-3xl border w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl animate-in slide-in-from-bottom duration-200 ${styles.modalBg}`}>
+      <div className={`rounded-t-3xl sm:rounded-3xl border w-full max-w-lg md:max-w-2xl lg:max-w-3xl max-h-[92vh] flex flex-col shadow-2xl animate-in slide-in-from-bottom duration-200 ${styles.modalBg}`}>
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-black/10 flex items-center justify-between gap-2">
           <h2 className="text-base font-bold shrink-0">

@@ -39,7 +39,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-start justify-center p-4 pt-12">
-      <div className={`rounded-3xl border w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[80vh] animate-in fade-in zoom-in-95 ${styles.modalBg}`}>
+      <div className={`rounded-3xl border w-full max-w-md md:max-w-xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh] animate-in fade-in zoom-in-95 ${styles.modalBg}`}>
         {/* Search Input Bar */}
         <div className="p-4 border-b border-black/10 flex items-center gap-3">
           <Search className="w-5 h-5 opacity-50 shrink-0" />

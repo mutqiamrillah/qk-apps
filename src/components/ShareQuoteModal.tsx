@@ -213,7 +213,7 @@ export const ShareQuoteModal: React.FC<ShareQuoteModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className={`rounded-3xl border w-full max-w-md shadow-2xl p-6 relative max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in-95 ${styles.modalBg}`}>
+      <div className={`rounded-3xl border w-full max-w-md md:max-w-lg shadow-2xl p-6 relative max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in-95 ${styles.modalBg}`}>
         {/* Close Button */}
         <button
           onClick={onClose}

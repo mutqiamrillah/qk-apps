@@ -59,7 +59,7 @@ export const DailyWisdomModal: React.FC<DailyWisdomModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
       <div
-        className={`relative w-full max-w-md rounded-3xl p-6 shadow-2xl border transition-all animate-in fade-in zoom-in-95 ${modalBgClasses}`}
+        className={`relative w-full max-w-md md:max-w-lg rounded-3xl p-6 shadow-2xl border transition-all animate-in fade-in zoom-in-95 ${modalBgClasses}`}
       >
         {/* Close Button */}
         <button

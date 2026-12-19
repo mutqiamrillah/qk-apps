@@ -60,7 +60,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           {onVoiceNoteClick && (
             <button
               onClick={onVoiceNoteClick}
-              className={`fixed bottom-[84px] right-[88px] z-40 w-12 h-12 rounded-full text-white flex items-center justify-center shadow-lg hover:scale-105 active:scale-95 transition-all ${
+              className={`fixed bottom-[84px] right-[88px] md:bottom-7 md:right-[96px] z-40 w-12 h-12 rounded-full text-white flex items-center justify-center shadow-lg hover:scale-105 active:scale-95 transition-all ${
                 theme === "kyutsii"
                   ? "bg-[#db2777] shadow-pink-500/25"
                   : theme === "sepia"
@@ -75,7 +75,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           )}
           <button
             onClick={onNewNoteClick}
-            className={`fixed bottom-20 right-6 z-40 w-14 h-14 rounded-full text-white flex items-center justify-center text-3xl shadow-xl hover:scale-105 active:scale-95 transition-all ${
+            className={`fixed bottom-20 right-6 md:bottom-6 md:right-8 z-40 w-14 h-14 rounded-full text-white flex items-center justify-center text-3xl shadow-xl hover:scale-105 active:scale-95 transition-all ${
               theme === "kyutsii"
                 ? "bg-[#ec4899] shadow-pink-500/25"
                 : theme === "sepia"
@@ -89,8 +89,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         </>
       )}
 
-      {/* Bottom Bar */}
-      <nav className={`fixed bottom-0 left-0 right-0 z-30 backdrop-blur-md max-w-[480px] mx-auto transition-colors duration-200 ${navContainerClasses}`}>
+      {/* Bottom Bar (Full width on mobile, floating dock on desktop) */}
+      <nav className={`fixed bottom-0 left-0 right-0 z-30 backdrop-blur-md mx-auto transition-colors duration-200 md:bottom-5 md:max-w-md md:rounded-full md:border md:shadow-xl ${navContainerClasses}`}>
         <div className="flex items-center justify-around py-2.5 px-4">
           {/* Home */}
           <button

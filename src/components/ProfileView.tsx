@@ -366,7 +366,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   }[theme];
 
   return (
-    <div className="p-5 pb-28">
+    <div className="p-5 pb-28 max-w-xl mx-auto">
       <h1 className={`text-2xl font-bold mb-4 ${titleTextClasses}`}>Profile</h1>
 
       {isPasswordRecovery ? (

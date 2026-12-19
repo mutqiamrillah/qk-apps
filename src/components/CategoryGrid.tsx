@@ -103,8 +103,8 @@ export const CategoryGrid: React.FC<CategoryGridProps> = ({
       {/* Title */}
       <h1 className={`text-2xl font-bold mb-4 ${titleTextClasses}`}>Study</h1>
 
-      {/* 2-Column Categories Grid */}
-      <div className="grid grid-cols-2 gap-3 mb-6">
+      {/* Responsive Categories Grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 mb-6">
         {categories.map((cat) => {
           const isSelected = selectedCategoryId === cat.id;
 
@@ -193,9 +193,9 @@ export const CategoryGrid: React.FC<CategoryGridProps> = ({
               }`}
         </h2>
 
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           {filteredNotes.length === 0 ? (
-            <div className={`text-center py-8 rounded-2xl border border-dashed ${
+            <div className={`md:col-span-2 xl:col-span-3 text-center py-8 rounded-2xl border border-dashed ${
               theme === "dark"
                 ? "bg-[#0b231e] border-[#16443b] text-slate-300"
                 : theme === "sepia"
