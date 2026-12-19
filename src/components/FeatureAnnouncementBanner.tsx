@@ -4,12 +4,12 @@ import React, { useState, useEffect } from "react";
 import { Sparkles } from "lucide-react";
 import { AppTheme } from "@/lib/types";
 import { THEME_STYLES } from "@/lib/theme";
+import { toLocalDateString } from "@/lib/storage";
 
-const ANNOUNCEMENT_STORAGE_KEY = "qk_feature_announcement_v2026_12_12_v2";
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const ANNOUNCEMENT_DATE = "2026-12-19";
+const ANNOUNCEMENT_STORAGE_KEY = "qk_feature_announcement_v2026_12_19";
 
 interface AnnouncementState {
-  firstSeenAt: number;
   dismissed: boolean;
 }
 
@@ -25,32 +25,21 @@ export const FeatureAnnouncementBanner: React.FC<FeatureAnnouncementBannerProps>
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const today = toLocalDateString(new Date());
+    if (today !== ANNOUNCEMENT_DATE) {
+      setVisible(false);
+      return;
+    }
+
     try {
       const raw = localStorage.getItem(ANNOUNCEMENT_STORAGE_KEY);
-      const now = Date.now();
-
-      if (!raw) {
-        const initialState: AnnouncementState = {
-          firstSeenAt: now,
-          dismissed: false,
-        };
-        localStorage.setItem(ANNOUNCEMENT_STORAGE_KEY, JSON.stringify(initialState));
-        setVisible(true);
-        return;
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<AnnouncementState>;
+        if (parsed.dismissed) {
+          setVisible(false);
+          return;
+        }
       }
-
-      const parsed = JSON.parse(raw) as Partial<AnnouncementState>;
-      if (parsed.dismissed) {
-        setVisible(false);
-        return;
-      }
-
-      const firstSeenAt = typeof parsed.firstSeenAt === "number" ? parsed.firstSeenAt : now;
-      if (now - firstSeenAt >= ONE_DAY_MS) {
-        setVisible(false);
-        return;
-      }
-
       setVisible(true);
     } catch {
       setVisible(true);
@@ -61,13 +50,10 @@ export const FeatureAnnouncementBanner: React.FC<FeatureAnnouncementBannerProps>
     setVisible(false);
     if (typeof window === "undefined") return;
     try {
-      const raw = localStorage.getItem(ANNOUNCEMENT_STORAGE_KEY);
-      const parsed = raw ? (JSON.parse(raw) as Partial<AnnouncementState>) : {};
-      const nextState: AnnouncementState = {
-        firstSeenAt: typeof parsed.firstSeenAt === "number" ? parsed.firstSeenAt : Date.now(),
-        dismissed: true,
-      };
-      localStorage.setItem(ANNOUNCEMENT_STORAGE_KEY, JSON.stringify(nextState));
+      localStorage.setItem(
+        ANNOUNCEMENT_STORAGE_KEY,
+        JSON.stringify({ dismissed: true } satisfies AnnouncementState)
+      );
     } catch {
       // ignore storage errors
     }
@@ -87,19 +73,7 @@ export const FeatureAnnouncementBanner: React.FC<FeatureAnnouncementBannerProps>
 
             <ul className="space-y-1 text-xs leading-relaxed opacity-85">
               <li>
-                • <strong>Catat via Suara (Gratis):</strong> Rekam suara dari tombol Mic atau toolbar Editor untuk langsung disaring menjadi poin-poin penting yang rapi (ID / EN / AR).
-              </li>
-              <li>
-                • <strong>Berbagi Catatan (.json):</strong> Export catatan &amp; import dari user lain dengan nama pembuat (<em>Created by</em>) tetap terjaga.
-              </li>
-              <li>
-                • <strong>Logo &amp; Ikon Baru:</strong> Tampilan ikon aplikasi diperbarui (untuk PWA di HP, hapus &amp; pasang ulang agar ikon launcher ikut berubah).
-              </li>
-              <li>
-                • <strong>Animasi Loading:</strong> Indikator proses saat simpan, hapus, dan sinkronisasi data.
-              </li>
-              <li>
-                • <strong>Seleksi Teks di Mode Baca:</strong> Teks catatan (termasuk ayat &amp; kutipan) kini bisa diblok dan disalin langsung saat membaca.
+                • <strong>Auto-Save Real-Time:</strong> Menulis catatan baru maupun edit catatan kini otomatis tersimpan setelah jeda 1,5 detik lengkap dengan status tersimpan.
               </li>
             </ul>
           </div>
