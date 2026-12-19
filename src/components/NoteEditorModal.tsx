@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { X, Save, Sparkles, Link2, Eye, PenLine, BookOpen, Clock3, ChevronDown, ChevronUp, Loader2, Mic } from "lucide-react";
+import { X, Save, Sparkles, Link2, Eye, PenLine, BookOpen, Clock3, ChevronDown, ChevronUp, Loader2, Mic, Check } from "lucide-react";
 import { VoiceRecorderPanel } from "./VoiceRecorderPanel";
 import {
   CategoryItem,
@@ -62,6 +62,8 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const [content, setContent] = useState("");
   const [status, setStatus] = useState<"Online" | "Draft" | "Archived">("Online");
   const [isSaving, setIsSaving] = useState(false);
+  const [autoSaveState, setAutoSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [lastSavedTime, setLastSavedTime] = useState<string>("");
 
   // Inline hyperlink insertion state
   const [showLinkForm, setShowLinkForm] = useState(false);
@@ -109,6 +111,30 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const [isEditingTimestamp, setIsEditingTimestamp] = useState(false);
   const miniIframeRef = useRef<HTMLIFrameElement>(null);
 
+  // Auto-save session identity & tracking refs (mencegah duplikasi note & race condition)
+  const sessionNoteIdRef = useRef<string>("");
+  const sessionCreatedAtRef = useRef<string>("");
+  const sessionDateRef = useRef<string>("");
+  const lastSavedSnapshotRef = useRef<string>("");
+  const hasAutoSavedNoteRef = useRef<boolean>(false);
+  const isAutoSavingRef = useRef<boolean>(false);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const videoTimeSecondsRef = useRef<number>(0);
+
+  useEffect(() => {
+    videoTimeSecondsRef.current = videoTimeSeconds;
+  }, [videoTimeSeconds]);
+
+  const getEditableSnapshot = (vals: {
+    title: string;
+    category: string;
+    speaker: string;
+    episodeNo: string;
+    tagsStr: string;
+    content: string;
+    status: "Online" | "Draft" | "Archived";
+  }) => JSON.stringify(vals);
+
   // Cek draft tersimpan saat modal dibuka untuk catatan baru
   useEffect(() => {
     if (isOpen && !noteToEdit && !initialDraft && typeof window !== "undefined") {
@@ -128,13 +154,14 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     }
   }, [isOpen, noteToEdit, initialDraft]);
 
-  // Auto-save draft effect per ketikan (debounced)
+  // Local crash-recovery draft (hanya sebelum note sempat tersimpan via auto-save)
   useEffect(() => {
-    if (!isOpen || noteToEdit) return;
+    if (!isOpen || noteToEdit || hasAutoSavedNoteRef.current) return;
     if (typeof window === "undefined") return;
 
     if (title.trim() || content.trim()) {
       const timer = setTimeout(() => {
+        if (hasAutoSavedNoteRef.current) return;
         const resumeUrl = activeVideoId
           ? buildYouTubeUrlWithTimestamp(activeVideoUrl || activeVideoId, videoTimeSeconds)
           : undefined;
@@ -153,7 +180,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             updatedAt: new Date().toISOString(),
           })
         );
-      }, 700);
+      }, 600);
       return () => clearTimeout(timer);
     }
   }, [
@@ -207,20 +234,54 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   };
 
   useEffect(() => {
+    if (!isOpen) {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    hasAutoSavedNoteRef.current = Boolean(noteToEdit);
+    isAutoSavingRef.current = false;
+    setAutoSaveState("idle");
+    setLastSavedTime("");
+
     if (noteToEdit) {
-      setTitle(noteToEdit.title || "");
-      setCategory(noteToEdit.category || "Lectures");
-      setSpeaker(noteToEdit.speaker || "");
-      setEpisodeNo(noteToEdit.episode_no || "");
-      setTagsStr((noteToEdit.tags || []).join(", "));
-      setContent(noteToEdit.content || "");
-      setStatus(
+      const nextStatus: "Online" | "Draft" | "Archived" =
         noteToEdit.status === "Draft"
           ? "Draft"
           : noteToEdit.status === "Archived"
           ? "Archived"
-          : "Online"
-      );
+          : "Online";
+      const nextTitle = noteToEdit.title || "";
+      const nextCategory = noteToEdit.category || "Lectures";
+      const nextSpeaker = noteToEdit.speaker || "";
+      const nextEpisodeNo = noteToEdit.episode_no || "";
+      const nextTagsStr = (noteToEdit.tags || []).join(", ");
+      const nextContent = noteToEdit.content || "";
+
+      sessionNoteIdRef.current = noteToEdit.id;
+      sessionCreatedAtRef.current = noteToEdit.created_at || nowIso;
+      sessionDateRef.current = noteToEdit.date || formatFullDateTime(undefined, nowIso);
+      lastSavedSnapshotRef.current = getEditableSnapshot({
+        title: nextTitle,
+        category: nextCategory,
+        speaker: nextSpeaker,
+        episodeNo: nextEpisodeNo,
+        tagsStr: nextTagsStr,
+        content: nextContent,
+        status: nextStatus,
+      });
+
+      setTitle(nextTitle);
+      setCategory(nextCategory);
+      setSpeaker(nextSpeaker);
+      setEpisodeNo(nextEpisodeNo);
+      setTagsStr(nextTagsStr);
+      setContent(nextContent);
+      setStatus(nextStatus);
 
       const yt =
         extractYouTubeInfo(noteToEdit.source || "") ||
@@ -232,12 +293,30 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       setVideoTimeSeconds(start);
       setTimestampInput(formatSecondsToTimestamp(start));
     } else if (initialDraft) {
-      setTitle(initialDraft.title || "");
-      setCategory(initialDraft.category || "Lectures");
-      setSpeaker(initialDraft.speaker || "");
+      const nextTitle = initialDraft.title || "";
+      const nextCategory = initialDraft.category || "Lectures";
+      const nextSpeaker = initialDraft.speaker || "";
+      const nextContent = initialDraft.content || "";
+
+      sessionNoteIdRef.current = `note-${Date.now()}`;
+      sessionCreatedAtRef.current = nowIso;
+      sessionDateRef.current = formatFullDateTime(undefined, nowIso);
+      lastSavedSnapshotRef.current = getEditableSnapshot({
+        title: nextTitle,
+        category: nextCategory,
+        speaker: nextSpeaker,
+        episodeNo: "",
+        tagsStr: "",
+        content: nextContent,
+        status: "Online",
+      });
+
+      setTitle(nextTitle);
+      setCategory(nextCategory);
+      setSpeaker(nextSpeaker);
       setEpisodeNo("");
       setTagsStr("");
-      setContent(initialDraft.content || "");
+      setContent(nextContent);
       setStatus("Online");
 
       const yt =
@@ -256,6 +335,19 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       setVideoTimeSeconds(start);
       setTimestampInput(formatSecondsToTimestamp(start));
     } else {
+      sessionNoteIdRef.current = `note-${Date.now()}`;
+      sessionCreatedAtRef.current = nowIso;
+      sessionDateRef.current = formatFullDateTime(undefined, nowIso);
+      lastSavedSnapshotRef.current = getEditableSnapshot({
+        title: "",
+        category: "Lectures",
+        speaker: "",
+        episodeNo: "",
+        tagsStr: "",
+        content: "",
+        status: "Online",
+      });
+
       setTitle("");
       setCategory("Lectures");
       setSpeaker("");
@@ -359,6 +451,139 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       cancelled = true;
     };
   }, [showQuranPicker, surahList.length]);
+
+  const buildNotePayload = () => {
+    const tags = tagsStr
+      .split(",")
+      .map((t) => t.trim().replace(/^#/, ""))
+      .filter(Boolean);
+
+    const liveVideoSec = videoTimeSecondsRef.current;
+    const parsedInputSeconds = parseTimestampToSeconds(timestampInput);
+    const resumeSeconds =
+      liveVideoSec > 0
+        ? liveVideoSec
+        : parsedInputSeconds !== null
+        ? parsedInputSeconds
+        : initialStartSeconds;
+
+    let finalSource = noteToEdit?.source;
+    let finalContent = content;
+
+    if (activeVideoId) {
+      const updatedVideoUrl = buildYouTubeUrlWithTimestamp(
+        activeVideoUrl || activeVideoId,
+        resumeSeconds
+      );
+      finalSource = updatedVideoUrl;
+      // Perbarui URL pada baris "Sumber Video: [judul](url)" agar selalu menyimpan menit terakhir ditonton
+      finalContent = content.replace(
+        /^(Sumber Video:\s*\[[^\]]+\]\()([^)\s]+)(\))/m,
+        (_, prefix, existingUrl, suffix) => {
+          const info = extractYouTubeInfo(existingUrl);
+          if (info && info.videoId === activeVideoId) {
+            return `${prefix}${updatedVideoUrl}${suffix}`;
+          }
+          return `${prefix}${existingUrl}${suffix}`;
+        }
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const note: NoteItem = {
+      id: sessionNoteIdRef.current || (noteToEdit ? noteToEdit.id : `note-${Date.now()}`),
+      title: title.trim() || "Untitled Note",
+      category,
+      speaker: speaker.trim() || undefined,
+      source: finalSource,
+      episode_no: episodeNo.trim() || undefined,
+      tags,
+      status,
+      is_pinned: noteToEdit?.is_pinned,
+      is_favorite: noteToEdit?.is_favorite,
+      created_by: noteToEdit?.created_by,
+      date: sessionDateRef.current || noteToEdit?.date || formatFullDateTime(undefined, nowIso),
+      content: finalContent,
+      created_at: sessionCreatedAtRef.current || noteToEdit?.created_at || nowIso,
+      updated_at: nowIso,
+    };
+
+    const snapshot = getEditableSnapshot({
+      title,
+      category,
+      speaker,
+      episodeNo,
+      tagsStr,
+      content,
+      status,
+    });
+
+    return { note, snapshot };
+  };
+
+  const persistAutoSave = async () => {
+    if (!isOpen || isSaving || isAutoSavingRef.current) return;
+    if (!title.trim() && !content.trim()) return;
+
+    const { note, snapshot } = buildNotePayload();
+    if (snapshot === lastSavedSnapshotRef.current) return;
+
+    isAutoSavingRef.current = true;
+    setAutoSaveState("saving");
+    try {
+      await onSave(note);
+      lastSavedSnapshotRef.current = snapshot;
+      hasAutoSavedNoteRef.current = true;
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("qk_editor_draft");
+      }
+      setSavedDraft(null);
+      setAutoSaveState("saved");
+      setLastSavedTime(
+        new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })
+      );
+    } catch {
+      setAutoSaveState("error");
+    } finally {
+      isAutoSavingRef.current = false;
+    }
+  };
+
+  // Auto-save real-time ke daftar catatan & cloud (debounced 1.5 detik)
+  useEffect(() => {
+    if (!isOpen) return;
+    if (!title.trim() && !content.trim()) return;
+
+    const currentSnapshot = getEditableSnapshot({
+      title,
+      category,
+      speaker,
+      episodeNo,
+      tagsStr,
+      content,
+      status,
+    });
+    if (currentSnapshot === lastSavedSnapshotRef.current) return;
+
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = setTimeout(() => {
+      persistAutoSave();
+    }, 1500);
+
+    return () => {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, title, category, speaker, episodeNo, tagsStr, content, status]);
 
   if (!isOpen) return null;
 
@@ -562,66 +787,44 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     }, 10);
   };
 
+  const handleCloseModal = async () => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    const currentSnapshot = getEditableSnapshot({
+      title,
+      category,
+      speaker,
+      episodeNo,
+      tagsStr,
+      content,
+      status,
+    });
+    if ((title.trim() || content.trim()) && currentSnapshot !== lastSavedSnapshotRef.current && !isSaving) {
+      setIsSaving(true);
+      try {
+        await persistAutoSave();
+      } finally {
+        setIsSaving(false);
+      }
+    }
+    onClose();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     setIsSaving(true);
     try {
-      const tags = tagsStr
-        .split(",")
-        .map((t) => t.trim().replace(/^#/, ""))
-        .filter(Boolean);
-
-      const parsedInputSeconds = parseTimestampToSeconds(timestampInput);
-      const resumeSeconds =
-        videoTimeSeconds > 0
-          ? videoTimeSeconds
-          : parsedInputSeconds !== null
-          ? parsedInputSeconds
-          : initialStartSeconds;
-
-      let finalSource = noteToEdit?.source;
-      let finalContent = content;
-
-      if (activeVideoId) {
-        const updatedVideoUrl = buildYouTubeUrlWithTimestamp(
-          activeVideoUrl || activeVideoId,
-          resumeSeconds
-        );
-        finalSource = updatedVideoUrl;
-        // Perbarui URL pada baris "Sumber Video: [judul](url)" agar selalu menyimpan menit terakhir ditonton
-        finalContent = content.replace(
-          /^(Sumber Video:\s*\[[^\]]+\]\()([^)\s]+)(\))/m,
-          (_, prefix, existingUrl, suffix) => {
-            const info = extractYouTubeInfo(existingUrl);
-            if (info && info.videoId === activeVideoId) {
-              return `${prefix}${updatedVideoUrl}${suffix}`;
-            }
-            return `${prefix}${existingUrl}${suffix}`;
-          }
-        );
-      }
-
-      const nowIso = new Date().toISOString();
-      const updatedNote: NoteItem = {
-        id: noteToEdit ? noteToEdit.id : `note-${Date.now()}`,
-        title: title.trim() || "Untitled Note",
-        category,
-        speaker: speaker.trim() || undefined,
-        source: finalSource,
-        episode_no: episodeNo.trim() || undefined,
-        tags,
-        status,
-        is_pinned: noteToEdit?.is_pinned,
-        is_favorite: noteToEdit?.is_favorite,
-        created_by: noteToEdit?.created_by,
-        date: noteToEdit?.date || formatFullDateTime(undefined, nowIso),
-        content: finalContent,
-        created_at: noteToEdit?.created_at || nowIso,
-        updated_at: nowIso,
-      };
-
-      await onSave(updatedNote);
+      const { note, snapshot } = buildNotePayload();
+      await onSave(note);
+      lastSavedSnapshotRef.current = snapshot;
+      hasAutoSavedNoteRef.current = true;
       if (typeof window !== "undefined") {
         localStorage.removeItem("qk_editor_draft");
       }
@@ -666,7 +869,8 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
           </div>
 
           <button
-            onClick={onClose}
+            type="button"
+            onClick={handleCloseModal}
             disabled={isSaving}
             className="w-8 h-8 rounded-full hover:bg-black/5 flex items-center justify-center opacity-70 shrink-0 disabled:opacity-30"
           >
@@ -1287,19 +1491,39 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             </div>
           )}
 
-          {/* Footer Submit */}
-          <div className="flex items-center justify-between pt-2">
-            <div className="flex items-center gap-2">
-              <label className="text-xs opacity-75">Status:</label>
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value as any)}
-                className={`text-xs px-2 py-1 rounded-lg border font-medium ${styles.inputBg}`}
-              >
-                <option value="Online">Posted</option>
-                <option value="Draft">Draft</option>
-                <option value="Archived">Arsip</option>
-              </select>
+          {/* Footer Submit & Auto-Save Status */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="flex items-center gap-1.5">
+                <label className="text-xs opacity-75">Status:</label>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as any)}
+                  className={`text-xs px-2 py-1 rounded-lg border font-medium ${styles.inputBg}`}
+                >
+                  <option value="Online">Posted</option>
+                  <option value="Draft">Draft</option>
+                  <option value="Archived">Arsip</option>
+                </select>
+              </div>
+
+              {autoSaveState === "saving" && (
+                <span className="inline-flex items-center gap-1 text-[11px] opacity-75">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>Auto-saving...</span>
+                </span>
+              )}
+              {autoSaveState === "saved" && (
+                <span className={`inline-flex items-center gap-1 text-[11px] font-medium ${styles.accentText}`}>
+                  <Check className="w-3 h-3" />
+                  <span>Tersimpan {lastSavedTime}</span>
+                </span>
+              )}
+              {autoSaveState === "error" && (
+                <span className="text-[11px] text-rose-600 font-medium">
+                  Gagal auto-save (tersimpan di draft lokal)
+                </span>
+              )}
             </div>
 
             <button

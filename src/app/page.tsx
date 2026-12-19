@@ -370,11 +370,16 @@ export default function HomePage() {
   };
 
   const handleSaveNote = async (savedNote: NoteItem) => {
-    const isNewNote = !notes.some((n) => n.id === savedNote.id);
+    const existingNote = notes.find((n) => n.id === savedNote.id);
+    const isNewNote = !existingNote;
     const noteWithAuthor: NoteItem = {
       ...savedNote,
+      is_pinned: savedNote.is_pinned ?? existingNote?.is_pinned,
+      is_favorite: savedNote.is_favorite ?? existingNote?.is_favorite,
       created_by:
-        savedNote.created_by || (isNewNote ? user.name?.trim() || undefined : undefined),
+        savedNote.created_by ||
+        existingNote?.created_by ||
+        (isNewNote ? user.name?.trim() || undefined : undefined),
     };
     const updated = await storageService.saveNote(noteWithAuthor);
 
